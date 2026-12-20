@@ -3,7 +3,9 @@ import { sfx } from '../audio/sfx';
 import { getHeroPoseSprite } from '../data/assets';
 import { CARDS, getCard, RARITIES } from '../data/cards';
 import { getHeroByAvatarOrId, HERO_CHARACTERS } from '../data/characters';
-import { hasSavedGame, NewGameConfig } from '../engine/gameState';
+import { createInitialState, hasSavedGame, NewGameConfig } from '../engine/gameState';
+import { startPlayerTurn } from '../engine/boardEngine';
+import { formatRoomCode, onlineManager, OnlineRoomSnapshot, OnlineSessionInfo } from '../engine/onlineSync';
 import {
   getCurrentSessionUser,
   getUserStats,
@@ -19,11 +21,12 @@ import { CardVisual } from './CardVisual';
 import { JnzLogo } from './JnzLogo';
 import { PortalCodex, PortalGuide, PortalHero, PortalStory, PortalTab, PortalWorld } from './PortalHub';
 import { LanguageSwitcher, useI18n } from '../i18n/i18n';
-import { AiDifficulty } from '../types/game';
+import { AiDifficulty, GameMode, GameState } from '../types/game';
 
 interface Props {
   onStartNew: (config: NewGameConfig) => void;
   onContinue: (userId: string) => void;
+  onStartOnline?: (initialState: GameState, session: OnlineSessionInfo) => void;
 }
 
 const STARTER_POOL_CARDS = CARDS.filter((c) => c.kind === 'battle' && (c.rarity === 'common' || c.rarity === 'rare'));
@@ -39,7 +42,7 @@ const QUICK_TEMPLATES: { label: string; cards: string[] }[] = [
   { label: '⚙️ คอมโบ', cards: ['C13', 'C13', 'C14', 'C14', 'C16', 'C17', 'C18', 'C22', 'C25', 'C31', 'R14', 'R28'] },
 ];
 
-export const TitleScreen: React.FC<Props> = ({ onStartNew, onContinue }) => {
+export const TitleScreen: React.FC<Props> = ({ onStartNew, onContinue, onStartOnline }) => {
   const [activeTab, setActiveTab] = useState<PortalTab>('home');
   const [user, setUser] = useState<UserProfile | null>(() => getCurrentSessionUser());
   const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
@@ -78,10 +81,30 @@ export const TitleScreen: React.FC<Props> = ({ onStartNew, onContinue }) => {
   const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty>('normal');
   const starterHp: 100 | 150 | 200 = mode === 'nightmare' ? 200 : mode === 'full' ? 150 : 100;
   const [setupStep, setSetupStep] = useState<'lobby' | 'deck'>('lobby');
+  const [lobbyMode, setLobbyMode] = useState<'ai' | 'online'>('ai');
+  const [onlineRoom, setOnlineRoom] = useState<OnlineRoomSnapshot | null>(() => onlineManager.getSnapshot());
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [onlineBusy, setOnlineBusy] = useState(false);
+  const [onlineError, setOnlineError] = useState('');
+  const [onlineCopied, setOnlineCopied] = useState(false);
+  const [onlineFillAi, setOnlineFillAi] = useState(true);
   const [hoveredHeroId, setHoveredHeroId] = useState<string | null>(null);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
   const { t, bi } = useI18n();
+
+  useEffect(() => {
+    const offLobby = onlineManager.onLobbyUpdate((snap) => setOnlineRoom(snap));
+    const offErr = onlineManager.onError((msg) => setOnlineError(msg));
+    const offStart = onlineManager.onGameStart((initState, _snap, session) => {
+      onStartOnline?.(initState, session);
+    });
+    return () => {
+      offLobby();
+      offErr();
+      offStart();
+    };
+  }, [onStartOnline]);
 
   useEffect(() => {
     if (!profileMenuOpen) return;
@@ -616,8 +639,430 @@ export const TitleScreen: React.FC<Props> = ({ onStartNew, onContinue }) => {
           </div>
         </div>
 
+        {/* LOBBY MODE SWITCHER: Player vs AI / Local  vs  Player vs Player (Online) */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: 10,
+            marginBottom: 12,
+          }}
+        >
+          <button
+            type="button"
+            className={`btn ${lobbyMode === 'ai' ? 'btn-roll' : 'btn-ghost'}`}
+            style={{
+              padding: '10px 14px',
+              fontSize: 14,
+              fontWeight: 800,
+              border: lobbyMode === 'ai' ? '1.5px solid #fbbf24' : '1px solid rgba(148,163,184,0.28)',
+            }}
+            onClick={() => {
+              sfx.playClick();
+              if (onlineRoom) {
+                onlineManager.leaveRoom();
+                setOnlineRoom(null);
+              }
+              setLobbyMode('ai');
+            }}
+          >
+            🤖 {bi('Player vs AI / เล่นเครื่องเดียว (Local)', 'Player vs AI / Local Hotseat')}
+          </button>
+          <button
+            type="button"
+            className={`btn ${lobbyMode === 'online' ? 'btn-binder' : 'btn-ghost'}`}
+            style={{
+              padding: '10px 14px',
+              fontSize: 14,
+              fontWeight: 800,
+              border: lobbyMode === 'online' ? '1.5px solid #38bdf8' : '1px solid rgba(148,163,184,0.28)',
+              boxShadow: lobbyMode === 'online' ? '0 0 16px rgba(56,189,248,0.35)' : undefined,
+            }}
+            onClick={() => {
+              sfx.playClick();
+              setOnlineError('');
+              setLobbyMode('online');
+            }}
+          >
+            🌐 {bi('Player vs Player (Online ข้ามเครื่อง!)', 'Player vs Player (Online P2P)')}
+          </button>
+        </div>
+
+        {/* ==================== ONLINE MULTIPLAYER LOBBY (CROSS-DEVICE P2P) ==================== */}
+        {lobbyMode === 'online' && (() => {
+          const session = onlineManager.getSession();
+          const isHost = session?.role === 'host';
+          const myOnlineSlot = onlineRoom && session ? onlineRoom.players[session.localSlotIndex] : null;
+          const myHero = getHeroByAvatarOrId(myOnlineSlot?.heroId ?? avatar);
+
+          const handleCreateOnlineRoom = async () => {
+            setOnlineError('');
+            setOnlineBusy(true);
+            try {
+              const snap = await onlineManager.createRoom({
+                name: user.userId,
+                heroId: getHeroByAvatarOrId(avatar).id,
+                deck: safeDeck,
+                gameMode: mode,
+                aiDifficulty,
+                fillWithAi: onlineFillAi,
+              });
+              sfx.playFanfare();
+              setOnlineRoom(snap);
+            } catch (err) {
+              sfx.playAlert();
+              setOnlineError(err instanceof Error ? err.message : 'ไม่สามารถสร้างห้องได้');
+            } finally {
+              setOnlineBusy(false);
+            }
+          };
+
+          const handleJoinOnlineRoom = async () => {
+            setOnlineError('');
+            setOnlineBusy(true);
+            try {
+              const snap = await onlineManager.joinRoom({
+                roomCode: joinCodeInput,
+                name: user.userId,
+                heroId: getHeroByAvatarOrId(avatar).id,
+                deck: safeDeck,
+              });
+              sfx.playFanfare();
+              setOnlineRoom(snap);
+            } catch (err) {
+              sfx.playAlert();
+              setOnlineError(err instanceof Error ? err.message : 'ไม่สามารถเข้าร่วมห้องได้');
+            } finally {
+              setOnlineBusy(false);
+            }
+          };
+
+          const handleStartOnlineMatch = () => {
+            if (!onlineRoom || !session || !isHost) return;
+            const hostSlot = onlineRoom.players[0];
+            const hostHero = getHeroByAvatarOrId(hostSlot.heroId);
+            const usedHeroIds = new Set(onlineRoom.players.map((p) => p.heroId));
+            const rivals = onlineRoom.players.slice(1).map((p) => ({
+              heroId: p.heroId,
+              isHuman: true,
+              name: p.name,
+              customDeck: p.deck,
+            }));
+            if (onlineRoom.fillWithAi) {
+              for (const h of HERO_CHARACTERS) {
+                if (1 + rivals.length >= 4) break;
+                if (!usedHeroIds.has(h.id)) {
+                  usedHeroIds.add(h.id);
+                  rivals.push({
+                    heroId: h.id,
+                    isHuman: false,
+                    name: `${h.name} (AI)`,
+                    customDeck: [...h.starterDeck],
+                  });
+                }
+              }
+            }
+            const gMode: GameMode = onlineRoom.gameMode;
+            const sHp: 100 | 150 | 200 = gMode === 'nightmare' ? 200 : gMode === 'full' ? 150 : 100;
+            const bMaxHp = gMode === 'nightmare' ? 500 : gMode === 'full' ? 400 : 300;
+            const initState = createInitialState({
+              userId: user.userId,
+              playerName: hostSlot.name,
+              avatar: hostHero.avatar,
+              customDeck: hostSlot.deck,
+              winTarget: gMode === 'quick' ? 5 : 7,
+              maxRounds: gMode === 'quick' ? 35 : gMode === 'full' ? 55 : 75,
+              aiDifficulty: onlineRoom.aiDifficulty,
+              gameMode: gMode,
+              starterHp: sHp,
+              bossMaxHp: bMaxHp,
+              lobbyRivals: rivals,
+            });
+            startPlayerTurn(initState);
+            onlineManager.broadcastGameStart(initState);
+            sfx.playFanfare();
+            onStartOnline?.(initState, session);
+          };
+
+          if (!onlineRoom) {
+            return (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16, padding: '6px 0 12px' }}>
+                {/* CREATE ROOM CARD */}
+                <div className="panel" style={{ borderColor: 'rgba(251,191,36,0.55)', padding: 20 }}>
+                  <h3 style={{ color: '#fde68a', fontSize: 18, marginBottom: 6 }}>🏠 สร้างห้อง Online (Host)</h3>
+                  <p style={{ fontSize: 13, color: '#cbd5e1', marginBottom: 14, lineHeight: 1.55 }}>
+                    สร้างห้องส่วนตัวรับรหัสห้อง (เช่น <strong style={{ color: '#38bdf8' }}>JNZ-4829</strong>) ส่งให้เพื่อนเข้ามาร่วมเล่นข้ามเครื่องได้สูงสุด 4 คน!
+                  </p>
+
+                  <div style={{ marginBottom: 12 }}>
+                    <div style={{ fontSize: 12, color: '#94a3b8', fontWeight: 700, marginBottom: 6 }}>⚔️ โหมดเกม (Game Mode)</div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <button type="button" className={`btn btn-sm ${mode === 'quick' ? 'btn-roll' : 'btn-ghost'}`} onClick={() => setMode('quick')}>
+                        ⚡ Standard (❤️ 100→200 HP · 👹 บอส 300 HP)
+                      </button>
+                      <button type="button" className={`btn btn-sm ${mode === 'full' ? 'btn-roll' : 'btn-ghost'}`} onClick={() => setMode('full')}>
+                        👑 Epic Boss (❤️ 150→250 HP · 👹 บอส 400 HP)
+                      </button>
+                      <button type="button" className={`btn btn-sm ${mode === 'nightmare' ? 'btn-danger' : 'btn-ghost'}`} onClick={() => setMode('nightmare')}>
+                        🔥 Zenith Nightmare (❤️ 200→300 HP · 👹 บอส 500 HP)
+                      </button>
+                    </div>
+                  </div>
+
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#e2e8f0', marginBottom: 14, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={onlineFillAi} onChange={(e) => setOnlineFillAi(e.target.checked)} />
+                    <span>🤖 เติม AI ในสล็อตที่ว่างให้ครบ 4 ผู้เล่นอัตโนมัติ</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    className="btn btn-roll"
+                    style={{ width: '100%', padding: '12px 16px', fontSize: 15 }}
+                    disabled={onlineBusy}
+                    onClick={handleCreateOnlineRoom}
+                  >
+                    {onlineBusy ? '⏳ กำลังสร้างห้อง Online...' : '🏠 สร้างห้อง Online ทันที!'}
+                  </button>
+                </div>
+
+                {/* JOIN ROOM CARD */}
+                <div className="panel" style={{ borderColor: 'rgba(56,189,248,0.55)', padding: 20 }}>
+                  <h3 style={{ color: '#7dd3fc', fontSize: 18, marginBottom: 6 }}>🚀 เข้าร่วมห้องเพื่อน (Guest)</h3>
+                  <p style={{ fontSize: 13, color: '#cbd5e1', marginBottom: 14, lineHeight: 1.55 }}>
+                    กรอกรหัสห้องที่ได้รับจาก Host เพื่อเข้าสู่ห้อง Lobby เดียวกันและเลือกฮีโร่ของคุณ!
+                  </p>
+                  <div style={{ marginBottom: 14 }}>
+                    <label style={{ display: 'block', fontSize: 12, color: '#94a3b8', marginBottom: 6 }}>รหัสห้อง (Room Code):</label>
+                    <input
+                      type="text"
+                      className="auth-input"
+                      placeholder="เช่น JNZ-4829"
+                      value={joinCodeInput}
+                      onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                      style={{ fontSize: 18, fontWeight: 900, letterSpacing: 3, textAlign: 'center', textTransform: 'uppercase' }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && joinCodeInput.trim()) void handleJoinOnlineRoom();
+                      }}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-binder"
+                    style={{ width: '100%', padding: '12px 16px', fontSize: 15 }}
+                    disabled={onlineBusy || !joinCodeInput.trim()}
+                    onClick={handleJoinOnlineRoom}
+                  >
+                    {onlineBusy ? '⏳ กำลังเชื่อมต่อห้อง...' : '🚀 เข้าร่วมห้อง Online!'}
+                  </button>
+
+                  {onlineError && (
+                    <div className="panel" style={{ marginTop: 12, borderColor: '#ef4444', background: 'rgba(127,29,29,0.28)', color: '#fecaca', fontSize: 13 }}>
+                      ⚠️ {onlineError}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          }
+
+          const allGuestsReady = onlineRoom.players.every((p, idx) => idx === 0 || p.ready);
+          const canHostStart = isHost && (onlineRoom.players.length >= 2 || onlineRoom.fillWithAi) && allGuestsReady;
+
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {/* ROOM HEADER BAR */}
+              <div
+                className="panel"
+                style={{
+                  borderColor: '#38bdf8',
+                  background: 'linear-gradient(90deg, rgba(14,116,144,0.25), rgba(15,23,42,0.92))',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 13, color: '#94a3b8' }}>🌐 รหัสห้อง Online:</span>
+                  <strong style={{ fontSize: 22, letterSpacing: 3, color: '#fde047', fontFamily: 'Cinzel, monospace' }}>
+                    {formatRoomCode(onlineRoom.roomCode)}
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-roll"
+                    onClick={() => {
+                      sfx.playClick();
+                      void navigator.clipboard?.writeText(formatRoomCode(onlineRoom.roomCode));
+                      setOnlineCopied(true);
+                      window.setTimeout(() => setOnlineCopied(false), 1800);
+                    }}
+                  >
+                    {onlineCopied ? '✅ คัดลอกแล้ว!' : '📋 คัดลอกรหัสห้อง'}
+                  </button>
+                  <span className="pill" style={{ borderColor: isHost ? '#fbbf24' : '#38bdf8', color: isHost ? '#fde68a' : '#7dd3fc' }}>
+                    {isHost ? '👑 คุณคือ Host' : `🌐 คุณคือผู้เล่น P${(session?.localSlotIndex ?? 1) + 1}`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  onClick={() => {
+                    sfx.playClick();
+                    onlineManager.leaveRoom();
+                    setOnlineRoom(null);
+                  }}
+                >
+                  🚪 ออกจากห้อง
+                </button>
+              </div>
+
+              {/* CONNECTED PLAYERS SLOTS (4 SLOTS) */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 10 }}>
+                {[0, 1, 2, 3].map((slotIdx) => {
+                  const pl = onlineRoom.players[slotIdx];
+                  if (!pl) {
+                    return (
+                      <div
+                        key={slotIdx}
+                        className="panel"
+                        style={{
+                          textAlign: 'center',
+                          padding: 14,
+                          borderStyle: 'dashed',
+                          borderColor: 'rgba(148,163,184,0.3)',
+                          opacity: 0.72,
+                        }}
+                      >
+                        <div style={{ fontSize: 26, marginBottom: 4 }}>{onlineRoom.fillWithAi ? '🤖' : '⏳'}</div>
+                        <strong style={{ fontSize: 13, color: '#cbd5e1' }}>สล็อต P{slotIdx + 1} (ว่าง)</strong>
+                        <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 2 }}>
+                          {onlineRoom.fillWithAi ? 'จะเติม AI อัตโนมัติตอนเริ่ม' : 'รอเพื่อนเข้าร่วมด้วยรหัสห้อง'}
+                        </div>
+                      </div>
+                    );
+                  }
+                  const ph = getHeroByAvatarOrId(pl.heroId);
+                  const isMe = session?.localSlotIndex === slotIdx;
+                  return (
+                    <div
+                      key={pl.peerId}
+                      className="panel"
+                      style={{
+                        textAlign: 'center',
+                        padding: 12,
+                        borderColor: isMe ? ph.color : 'rgba(148,163,184,0.35)',
+                        boxShadow: isMe ? `0 0 14px ${ph.color}44` : undefined,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 4 }}>
+                        <span style={{ color: '#94a3b8', fontWeight: 700 }}>{slotIdx === 0 ? '👑 HOST' : `🌐 P${slotIdx + 1}`}</span>
+                        <span style={{ color: pl.ready ? '#4ade80' : '#fbbf24', fontWeight: 800 }}>
+                          {pl.ready ? '✅ พร้อม' : '⏳ รอพร้อม'}
+                        </span>
+                      </div>
+                      <img
+                        src={getHeroPoseSprite(ph.id, 'attack')}
+                        alt={ph.name}
+                        style={{ width: 68, height: 68, objectFit: 'contain', filter: `drop-shadow(0 0 8px ${ph.color})` }}
+                      />
+                      <div style={{ fontWeight: 800, color: '#f8fafc', fontSize: 14 }}>{pl.name}{isMe ? ' (คุณ)' : ''}</div>
+                      <div style={{ fontSize: 12, color: ph.color }}>{ph.name} · {ph.thaiTitle}</div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* HERO SELECTOR FOR LOCAL ONLINE PLAYER */}
+              <div className="panel" style={{ padding: 14 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 6 }}>
+                  <strong style={{ color: '#fde68a', fontSize: 14 }}>🎭 เลือกฮีโร่ของคุณ ({myHero.name} · {myHero.thaiTitle})</strong>
+                  <span style={{ fontSize: 12, color: '#94a3b8' }}>ห้ามเลือกซ้ำกับผู้เล่นอื่นในห้อง · เด็คประจำตัว 12 ใบจะถูกโหลดให้อัตโนมัติ</span>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8 }}>
+                  {HERO_CHARACTERS.map((h) => {
+                    const owner = onlineRoom.players.find((p) => p.heroId === h.id);
+                    const isMine = myOnlineSlot?.heroId === h.id;
+                    const takenByOther = Boolean(owner && !isMine);
+                    return (
+                      <button
+                        key={h.id}
+                        type="button"
+                        disabled={takenByOther}
+                        className={`hero-pick-card ${isMine ? 'selected' : ''} ${takenByOther ? 'taken' : ''}`}
+                        style={{ borderColor: isMine ? h.color : undefined, padding: '8px 6px' }}
+                        onClick={() => {
+                          if (takenByOther) return;
+                          sfx.playClick();
+                          onlineManager.updateLocalPlayer({ heroId: h.id, deck: [...h.starterDeck] });
+                        }}
+                      >
+                        {takenByOther && <span className="hero-taken-badge">🔒 {owner?.name}</span>}
+                        {isMine && <span className="hero-selected-badge" style={{ background: h.color }}>★ คุณ</span>}
+                        <img
+                          src={getHeroPoseSprite(h.id, isMine || takenByOther ? 'attack' : 'idle')}
+                          alt={h.name}
+                          className="hero-pick-img"
+                          style={{
+                            width: 58,
+                            height: 58,
+                            filter: takenByOther ? 'grayscale(0.85) opacity(0.5)' : `drop-shadow(0 0 8px ${h.color}99)`,
+                          }}
+                        />
+                        <div className="hero-pick-name" style={{ color: isMine ? h.color : '#f8fafc', fontSize: 13 }}>{h.name}</div>
+                        <div className="hero-pick-sub" style={{ fontSize: 11 }}>{h.thaiTitle}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* BOTTOM ACTION BAR: HOST START vs GUEST READY */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                <div style={{ fontSize: 13, color: '#cbd5e1' }}>
+                  ⚔️ โหมด:{' '}
+                  <strong style={{ color: '#fde047' }}>
+                    {onlineRoom.gameMode === 'nightmare'
+                      ? '🔥 Zenith Nightmare (200→300 HP · บอส 500 HP)'
+                      : onlineRoom.gameMode === 'full'
+                      ? '👑 Epic Boss (150→250 HP · บอส 400 HP)'
+                      : '⚡ Standard (100→200 HP · บอส 300 HP)'}
+                  </strong>
+                  {onlineRoom.fillWithAi ? ' · 🤖 เติม AI ให้ครบ 4 คน' : ''}
+                </div>
+
+                {isHost ? (
+                  <button
+                    type="button"
+                    className="btn btn-roll"
+                    style={{ padding: '12px 28px', fontSize: 16 }}
+                    disabled={!canHostStart}
+                    onClick={handleStartOnlineMatch}
+                  >
+                    {!allGuestsReady
+                      ? '⏳ รอเพื่อนทุกคนกดพร้อม...'
+                      : `⚔️ เริ่มเกม Online (${onlineRoom.fillWithAi ? 4 : onlineRoom.players.length} ผู้เล่น)!`}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className={`btn ${myOnlineSlot?.ready ? 'btn-ghost' : 'btn-roll'}`}
+                    style={{ padding: '12px 28px', fontSize: 16 }}
+                    onClick={() => {
+                      sfx.playClick();
+                      onlineManager.updateLocalPlayer({ ready: !myOnlineSlot?.ready });
+                    }}
+                  >
+                    {myOnlineSlot?.ready ? '⏳ ยกเลิกสถานะพร้อม' : '✅ พร้อมแล้ว (Ready!)'}
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
         {/* ==================== STEP 1: MATCH LOBBY & HERO SELECTION ==================== */}
-        {setupStep === 'lobby' && (() => {
+        {lobbyMode === 'ai' && setupStep === 'lobby' && (() => {
           const selectedHero = getHeroByAvatarOrId(avatar);
           const focusedHeroId = activeLobbySlot === 0 ? selectedHero.id : lobbyRivalHeroIds[activeLobbySlot - 1] ?? selectedHero.id;
           const focusedHero = getHeroByAvatarOrId(focusedHeroId);
@@ -1018,7 +1463,7 @@ export const TitleScreen: React.FC<Props> = ({ onStartNew, onContinue }) => {
         })()}
 
         {/* ==================== STEP 2: STARTER DECK PRESET BUILDER ==================== */}
-        {setupStep === 'deck' && (() => {
+        {lobbyMode === 'ai' && setupStep === 'deck' && (() => {
           const editingHero =
             effectiveEditSlot === 0
               ? getHeroByAvatarOrId(avatar)

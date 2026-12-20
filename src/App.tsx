@@ -66,6 +66,7 @@ import {
   syncPlayerMaxHp,
 } from './engine/gameState';
 import { getCurrentSessionUser, recordUserStat } from './engine/userStore';
+import { formatRoomCode, onlineManager, OnlineSessionInfo } from './engine/onlineSync';
 import { LanguageSwitcher, useI18n } from './i18n/i18n';
 import { BattleState, GameState, PlayerState } from './types/game';
 
@@ -120,6 +121,7 @@ type ActiveModal =
 export function App() {
   const [screen, setScreen] = useState<'title' | 'game'>('title');
   const [activeUserId, setActiveUserId] = useState<string | undefined>(undefined);
+  const [onlineSession, setOnlineSession] = useState<OnlineSessionInfo | null>(null);
   const [state, setState] = useState<GameState | null>(null);
   const [battle, setBattle] = useState<BattleState | null>(null);
   const [arenaTournament, setArenaTournament] = useState<{
@@ -219,14 +221,17 @@ export function App() {
     diceTimersRef.current.push(t1);
   };
 
-  const rerender = (st?: GameState) => {
+  const rerender = (st?: GameState, skipBroadcast = false) => {
     const target = st ?? state;
-    if (target && !target.winner) {
+    if (target && !target.winner && !onlineSession) {
       saveGameState(target, activeUserId);
       const hp = target.players[0];
       if (activeUserId && hp) {
         recordUserStat(activeUserId, { fameCandidate: hp.fame });
       }
+    }
+    if (target && onlineSession && !skipBroadcast) {
+      onlineManager.broadcastGameState(target);
     }
     setTick((t) => t + 1);
   };
@@ -279,6 +284,8 @@ export function App() {
     aiRunningRef.current = false;
     const fresh = createInitialState(config);
     startPlayerTurn(fresh);
+    setOnlineSession(null);
+    onlineManager.leaveRoom();
     setActiveUserId(config.userId);
     saveGameState(fresh, config.userId);
     setState(fresh);
@@ -299,7 +306,30 @@ export function App() {
     });
   };
 
+  const handleStartOnline = (initialState: GameState, session: OnlineSessionInfo) => {
+    if (aiTimerRef.current) window.clearTimeout(aiTimerRef.current);
+    aiTimerRef.current = null;
+    aiRunningRef.current = false;
+    setOnlineSession(session);
+    setActiveUserId(undefined);
+    setState(initialState);
+    setBattle(null);
+    setModal(null);
+    setDrawerMode(null);
+    setViewingZoneId('z_dawn');
+    setViewMode('zone');
+    setScreen('game');
+    sfx.playFanfare();
+    showMapToast(
+      `🌐 เริ่มเกม Online ห้อง ${formatRoomCode(session.roomCode)}! (${session.role === 'host' ? 'Host' : `P${session.localSlotIndex + 1}`})`,
+      'gold',
+      3200
+    );
+  };
+
   const handleContinue = (userId: string) => {
+    setOnlineSession(null);
+    onlineManager.leaveRoom();
     if (aiTimerRef.current) window.clearTimeout(aiTimerRef.current);
     aiTimerRef.current = null;
     aiRunningRef.current = false;
@@ -359,6 +389,7 @@ export function App() {
     if (screen !== 'game' || !state || state.winner || battle || modal) return;
     const activeP = getCurrentPlayer(state);
     if (!activeP.isHuman || state.phase !== 'PRE_MOVE' || !activeP.engagedBattle) return;
+    if (onlineSession && activeP.id !== onlineSession.localPlayerId) return;
     const eb = activeP.engagedBattle;
     const timer = window.setTimeout(() => {
       sfx.playAlert();
@@ -399,6 +430,7 @@ export function App() {
     if (screen !== 'game' || !state || state.winner || battle || modal) return;
     const activeP = getCurrentPlayer(state);
     if (!activeP.isHuman || state.phase !== 'PRE_MOVE' || (activeP.defeatedCooldown ?? 0) <= 0) return;
+    if (onlineSession && activeP.id !== onlineSession.localPlayerId) return;
     const timer = window.setTimeout(() => {
       focusNodeZone(activeP.nodeId, false);
       setModal({ type: 'church_recovery', playerId: activeP.id });
@@ -424,9 +456,45 @@ export function App() {
     setSealAlert(alertCopy);
   }, [screen, state, battle, modal, latestSealAlert?.seq, currentTurnKey, tick]);
 
+  // Live Online Multiplayer state sync & disconnect handling
+  useEffect(() => {
+    if (!onlineSession || screen !== 'game') return;
+    const offSync = onlineManager.onStateSync((incomingState) => {
+      const prevActiveId = state ? getCurrentPlayer(state)?.id : null;
+      const nextActive = getCurrentPlayer(incomingState);
+      setState(incomingState);
+      if (nextActive) {
+        focusNodeZone(nextActive.nodeId, false);
+        if (nextActive.id === onlineSession.localPlayerId && prevActiveId !== onlineSession.localPlayerId) {
+          sfx.playFanfare();
+          showMapToast('✨ ถึงเทิร์นของคุณแล้ว! กดทอยลูกเต๋าได้เลย!', 'gold', 3200);
+        }
+      }
+      setTick((t) => t + 1);
+    });
+    const offDisc = onlineManager.onPeerDisconnect((playerId, name) => {
+      if (onlineSession.role === 'host' && state) {
+        const dcPlayer = state.players.find((p) => p.id === playerId);
+        if (dcPlayer && dcPlayer.isHuman) {
+          dcPlayer.isHuman = false;
+          logEvent(state, `⚠️ [Online] ${name} หลุดการเชื่อมต่อ — ระบบให้ AI ควบคุมแทนชั่วคราว!`, 'warn');
+          showMapToast(`⚠️ ${name} หลุดการเชื่อมต่อ (AI ควบคุมแทน)`, 'warn', 3200);
+          rerender(state);
+        }
+      } else if (onlineSession.role === 'guest' && playerId === 'p1') {
+        showMapToast('⚠️ ขาดการเชื่อมต่อจาก Host!', 'warn', 4000);
+      }
+    });
+    return () => {
+      offSync();
+      offDisc();
+    };
+  }, [onlineSession, screen, state]);
+
   // Self-healing AI watchdog: if it's an AI turn (e.g. after continuing a save or HMR) and no AI turn is running, resume automatically!
   useEffect(() => {
     if (screen !== 'game' || !state || state.winner || battle || modal || sealAlert) return;
+    if (onlineSession && onlineSession.role !== 'host') return;
     const activeP = getCurrentPlayer(state);
     if (activeP.isHuman) return;
     if (aiRunningRef.current || aiTimerRef.current !== null) return;
@@ -436,18 +504,22 @@ export function App() {
       }
     }, 380);
     return () => window.clearTimeout(kick);
-  }, [screen, state, battle, modal, sealAlert, tick]);
+  }, [screen, state, battle, modal, sealAlert, onlineSession, tick]);
 
   if (screen === 'title' || !state) {
-    return <TitleScreen onStartNew={handleStartNew} onContinue={handleContinue} />;
+    return <TitleScreen onStartNew={handleStartNew} onContinue={handleContinue} onStartOnline={handleStartOnline} />;
   }
 
   const cur = getCurrentPlayer(state);
-  const human = cur.isHuman ? cur : (state.players.find((p) => p.isHuman) ?? state.players[0]);
+  const isLocalHumanTurn = onlineSession ? cur.isHuman && cur.id === onlineSession.localPlayerId : cur.isHuman;
+  const human = onlineSession
+    ? (state.players.find((p) => p.id === onlineSession.localPlayerId) ?? state.players[0])
+    : (cur.isHuman ? cur : (state.players.find((p) => p.isHuman) ?? state.players[0]));
   const humanCount = state.players.filter((p) => p.isHuman).length;
 
   const scheduleNextAi = (st: GameState) => {
     if (st.winner) return;
+    if (onlineSession && onlineSession.role !== 'host') return;
     const active = getCurrentPlayer(st);
     if (!active.isHuman) {
       if (aiTimerRef.current) window.clearTimeout(aiTimerRef.current);
@@ -520,7 +592,7 @@ export function App() {
                 isAuction: evRes.triggeredEvent.id === 'auction',
               });
             } else if (!st.winner && nextP.isHuman) {
-              if (st.players.filter((p) => p.isHuman).length > 1) {
+              if (!onlineSession && st.players.filter((p) => p.isHuman).length > 1) {
                 sfx.playClick();
                 setModal({ type: 'hotseat_handoff', playerId: nextP.id });
               } else {
@@ -570,7 +642,7 @@ export function App() {
         serverEventRewardId: evRes.triggeredEvent.activeRewardCardId,
         isAuction: evRes.triggeredEvent.id === 'auction',
       });
-    } else if (!state.winner && nextP.isHuman && humanCount > 1 && nextP.id !== prevId) {
+    } else if (!onlineSession && !state.winner && nextP.isHuman && humanCount > 1 && nextP.id !== prevId) {
       sfx.playClick();
       setModal({ type: 'hotseat_handoff', playerId: nextP.id });
     }
@@ -1552,10 +1624,10 @@ export function App() {
     finishHumanTurn();
   };
 
-  const isHumanPreMove = cur.isHuman && state.phase === 'PRE_MOVE' && !state.winner;
+  const isHumanPreMove = isLocalHumanTurn && state.phase === 'PRE_MOVE' && !state.winner;
   const fieldCardUsed = state.spellUsedThisTurn || state.diceCardUsedThisTurn;
-  const isHumanStepping = cur.isHuman && state.phase === 'STEP_MOVE' && !state.winner;
-  const isHumanCityPhase = cur.isHuman && state.phase === 'CITY_ACTION' && !state.winner;
+  const isHumanStepping = isLocalHumanTurn && state.phase === 'STEP_MOVE' && !state.winner;
+  const isHumanCityPhase = isLocalHumanTurn && state.phase === 'CITY_ACTION' && !state.winner;
   const inCity = NODE_MAP[human.nodeId].kind === 'city';
   const ranked = state.players.slice().sort((a, b) => countSpecialCards(b) - countSpecialCards(a) || getPlayerScore(b) - getPlayerScore(a));
 
@@ -1575,6 +1647,11 @@ export function App() {
           <div className="pill" style={{ borderColor: 'rgba(245, 158, 11, 0.5)', color: '#fef08a' }}>
             {bi(`รอบที่ ${state.round} · 👹 โค่นราชาปีศาจ`, `Round ${state.round} · 👹 Slay Demon King`)}
           </div>
+          {onlineSession && (
+            <div className="pill" style={{ borderColor: '#38bdf8', color: '#7dd3fc', fontWeight: 800 }}>
+              🟢 ONLINE · {formatRoomCode(onlineSession.roomCode)} ({onlineSession.role === 'host' ? 'HOST' : `P${onlineSession.localSlotIndex + 1}`})
+            </div>
+          )}
         </div>
 
         <div className="top-actions">
@@ -1588,7 +1665,7 @@ export function App() {
           <button className="btn btn-sm btn-ghost btn-icon-flex" onClick={() => setModal({ type: 'help' })}>
             <img src={UI_ICONS.info} alt="info" width={15} height={15} /> {t('hudRules')}
           </button>
-          <button className="btn btn-sm btn-ghost btn-icon-flex" onClick={() => { saveGameState(state, activeUserId); setScreen('title'); }}>
+          <button className="btn btn-sm btn-ghost btn-icon-flex" onClick={() => { if (onlineSession) { onlineManager.leaveRoom(); setOnlineSession(null); } else { saveGameState(state, activeUserId); } setScreen('title'); }}>
             <img src={UI_ICONS.home} alt="home" width={15} height={15} /> {t('hudHome')}
           </button>
         </div>
@@ -1690,7 +1767,7 @@ export function App() {
           {/* BOTTOM-OF-MAP ACTION DOCK: LINE Let's Get Rich ROLL DICE / Remaining Steps / Active AI Turn */}
           {!state.winner && (
             <div className="map-bottom-dock">
-              {!cur.isHuman && (
+              {!isLocalHumanTurn && (
                 <div className="map-dock-row">
                   <div className="map-ai-turn-hud" style={{ borderColor: getHeroByAvatarOrId(cur.avatar).color }}>
                     <img
@@ -1699,7 +1776,9 @@ export function App() {
                       style={{ width: 40, height: 40, objectFit: 'contain', filter: `drop-shadow(0 0 7px ${getHeroByAvatarOrId(cur.avatar).color})` }}
                     />
                     <div style={{ fontSize: 13.5, fontWeight: 700, color: '#f8fafc' }}>
-                      {aiTurnBanner || bi(`⏳ กำลังถึงเทิร์นของ ${cur.name}...`, `⏳ ${cur.name}'s Turn...`)}
+                      {cur.isHuman
+                        ? bi(`🌐 กำลังรอเทิร์นของ ${cur.name} (ผู้เล่น Online)...`, `🌐 Waiting for ${cur.name} (Online)...`)
+                        : (aiTurnBanner || bi(`⏳ กำลังถึงเทิร์นของ ${cur.name}...`, `⏳ ${cur.name}'s Turn...`))}
                     </div>
                   </div>
                 </div>
