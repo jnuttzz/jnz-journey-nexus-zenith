@@ -315,17 +315,29 @@ export function App() {
     setActiveUserId(undefined);
     setState(initialState);
     setBattle(null);
-    setModal({ type: 'sailor_intro', step: 0 });
+    setModal(null);
     setDrawerMode(null);
-    setViewingZoneId('z_dawn');
+    setViewingZoneId(NODE_MAP[initialState.players[session.localSlotIndex]?.nodeId ?? 'zd_pier_start']?.zoneId ?? 'z_dawn');
     setViewMode('zone');
     setScreen('game');
     sfx.playFanfare();
-    showMapToast(
-      `🌐 เริ่มเกม Online ห้อง ${formatRoomCode(session.roomCode)}! (${session.role === 'host' ? 'Host' : `P${session.localSlotIndex + 1}`})`,
-      'gold',
-      3200
-    );
+    if (initialState.round === 1 && initialState.logs.length <= 4) {
+      setCutscene({
+        title: 'บทนำ — คำบัญชาจากเมืองหลวง Aetherion',
+        slides: OPENING_CUTSCENE,
+        fame: getPlayerScore(initialState.players[session.localSlotIndex] ?? initialState.players[0]),
+        onFinish: () => {
+          setCutscene(null);
+          setModal({ type: 'sailor_intro', step: 0 });
+        },
+      });
+    } else {
+      showMapToast(
+        `🌐 กลับเข้าสู่เกม Online ห้อง ${formatRoomCode(session.roomCode)}! (${session.role === 'host' ? 'Host' : `P${session.localSlotIndex + 1}`})`,
+        'gold',
+        3200
+      );
+    }
   };
 
   const handleContinue = (userId: string) => {

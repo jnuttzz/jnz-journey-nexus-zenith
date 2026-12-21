@@ -249,7 +249,7 @@ const ZONE_BLUEPRINTS: ZoneBlueprint[] = [
   {
     zoneId: 'z_obsidian',
     city: {
-      id: 'obsidian', name: 'Obsidian Peak', thaiName: 'ยอดเขาออบซิเดียน', kind: 'city', icon: '🌋', x: 380, y: 445, color: '#EF4444',
+      id: 'obsidian', name: 'Obsidian Peak', thaiName: 'ยอดเขาออบซิเดียน', kind: 'city', icon: '🌋', x: 245, y: 332, color: '#EF4444',
       rates: { common: 0.5, rare: 0.4, epic: 0.1 }, specialty: ['PHY', 'MAG'],
       quest: { id: 'q_obsidian', title: 'Volcano Hunt', desc: 'ปราบมอนสเตอร์ในโซนภูเขาไฟหรือชนะศึก 2 ครั้ง', type: 'kill_monsters', target: 2, rewardCardId: 'U05', rewardGold: 150 },
       miniEvent: { name: 'Lava Surge', desc: 'ร้านค้าภูเขาไฟ: เพิ่มโอกาสเจอ Epic!' },
@@ -535,7 +535,7 @@ function iconForKind(kind: NodeKind): string {
 const ZONE_CHURCH_CONFIG: Record<string, { id: string; name: string; thaiName: string; x: number; y: number }> = {
   z_dawn: { id: 'ch_dawn', name: 'Dawn Sanctuary', thaiName: 'วิหารแห่งรุ่งอรุณ', x: 602, y: 292 },
   z_iron: { id: 'ch_iron', name: 'Ironforge Chapel', thaiName: 'โบสถ์ศิลาเหล็กกล้า', x: 668, y: 342 },
-  z_obsidian: { id: 'ch_obsidian', name: 'Ashen Sanctuary', thaiName: 'วิหารแห่งเถ้าถ่าน', x: 245, y: 332 },
+  z_obsidian: { id: 'ch_obsidian', name: 'Ashen Sanctuary', thaiName: 'วิหารแห่งเถ้าถ่าน', x: 380, y: 445 },
   z_aetherion: { id: 'ch_aetherion', name: 'Grand Cathedral', thaiName: 'มหาวิหารหลวงเอเธอเรียน', x: 660, y: 325 },
   z_frost: { id: 'ch_frost', name: 'Frostlight Chapel', thaiName: 'โบสถ์แสงเหมันต์', x: 1060, y: 282 },
   z_lunaris: { id: 'ch_lunaris', name: 'Moonlight Chapel', thaiName: 'โบสถ์แสงจันทรา', x: 642, y: 330 },
