@@ -4377,3 +4377,207 @@ html, body {
     font-size: 15px !important;
   }
 }
+
+/* 4. BATTLE PHASE — Mobile Portrait (<= 720px) */
+@media (max-width: 720px) {
+  .battle-modal-box {
+    width: 98vw !important;
+    max-width: 98vw !important;
+    max-height: 96dvh !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+    padding: 8px 10px !important;
+    padding-top: max(8px, env(safe-area-inset-top)) !important;
+    padding-bottom: max(10px, env(safe-area-inset-bottom)) !important;
+  }
+
+  .battle-arena {
+    gap: 7px !important;
+    padding: 2px !important;
+  }
+
+  .battle-modal-box .modal-header {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 6px !important;
+    flex-wrap: wrap !important;
+    padding-bottom: 4px !important;
+  }
+
+  .battle-modal-box .modal-title {
+    font-size: 13px !important;
+    line-height: 1.25 !important;
+  }
+
+  .battle-modal-box .modal-header .pill {
+    white-space: nowrap !important;
+    font-size: 10.5px !important;
+    padding: 2px 7px !important;
+    flex-shrink: 0 !important;
+  }
+
+  .battle-modal-box .fighter-box {
+    padding: 7px 9px !important;
+    gap: 6px !important;
+    border-radius: 11px !important;
+  }
+
+  .battle-modal-box .fighter-id {
+    gap: 8px !important;
+  }
+
+  .battle-modal-box .fighter-portrait {
+    width: 48px !important;
+    height: 48px !important;
+    flex-shrink: 0 !important;
+  }
+
+  .battle-modal-box .fighter-portrait img {
+    width: 44px !important;
+    height: 44px !important;
+  }
+
+  .battle-modal-box .enemy-cardback-hand {
+    gap: 5px !important;
+    padding: 2px 4px !important;
+  }
+
+  .battle-modal-box .enemy-cardback {
+    width: 36px !important;
+    height: 52px !important;
+    border-radius: 6px !important;
+  }
+
+  .battle-modal-box .battle-center {
+    padding: 5px 8px !important;
+    font-size: 11.5px !important;
+    line-height: 1.3 !important;
+  }
+
+  .battle-modal-box .fanned-hand {
+    padding: 6px 4px 8px !important;
+    gap: 8px !important;
+    justify-content: flex-start !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .battle-modal-box .fan-slot {
+    transform: none !important;
+    flex: 0 0 auto !important;
+  }
+
+  .battle-modal-box .fan-slot .game-card {
+    width: 142px !important;
+    min-width: 142px !important;
+    max-width: 142px !important;
+  }
+
+  .battle-modal-box .battle-log-strip {
+    max-height: 56px !important;
+    font-size: 10.5px !important;
+    padding: 4px 8px !important;
+  }
+}
+
+/* 5. BATTLE PHASE — iPhone Landscape & Short Screens (height <= 540px) */
+@media (max-height: 540px) and (orientation: landscape) {
+  .battle-modal-box {
+    width: 99vw !important;
+    max-width: 99vw !important;
+    max-height: 98dvh !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+    padding: 5px 10px !important;
+    border-radius: 10px !important;
+  }
+
+  .battle-arena {
+    gap: 4px !important;
+    padding: 0 !important;
+  }
+
+  .battle-modal-box .modal-header {
+    padding-bottom: 2px !important;
+    gap: 6px !important;
+  }
+
+  .battle-modal-box .modal-title {
+    font-size: 12px !important;
+    white-space: nowrap !important;
+  }
+
+  .battle-modal-box .modal-header .pill {
+    font-size: 10px !important;
+    padding: 1px 7px !important;
+    white-space: nowrap !important;
+  }
+
+  .battle-modal-box .fighter-box {
+    padding: 4px 8px !important;
+    gap: 8px !important;
+    flex-wrap: nowrap !important;
+    border-radius: 9px !important;
+  }
+
+  .battle-modal-box .fighter-portrait {
+    width: 42px !important;
+    height: 42px !important;
+    flex-shrink: 0 !important;
+  }
+
+  .battle-modal-box .fighter-portrait img {
+    width: 38px !important;
+    height: 38px !important;
+  }
+
+  .battle-modal-box .enemy-cardback-hand {
+    gap: 4px !important;
+    padding: 0 4px !important;
+  }
+
+  .battle-modal-box .enemy-cardback {
+    width: 28px !important;
+    height: 42px !important;
+    border-radius: 5px !important;
+  }
+
+  .battle-modal-box .battle-center {
+    padding: 3px 8px !important;
+    font-size: 11px !important;
+  }
+
+  .battle-modal-box .fanned-hand {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    justify-content: center !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    padding: 4px 4px 2px !important;
+    gap: 6px !important;
+  }
+
+  .battle-modal-box .fan-slot {
+    transform: none !important;
+    flex: 0 0 auto !important;
+  }
+
+  .battle-modal-box .fan-slot .game-card {
+    width: 118px !important;
+    min-width: 118px !important;
+    max-width: 118px !important;
+    padding: 5px !important;
+    font-size: 9.5px !important;
+  }
+
+  .battle-modal-box .fan-slot .card-art-wrap {
+    height: 48px !important;
+  }
+
+  .battle-modal-box .battle-log-strip {
+    max-height: 36px !important;
+    font-size: 10px !important;
+    padding: 3px 7px !important;
+  }
+}
