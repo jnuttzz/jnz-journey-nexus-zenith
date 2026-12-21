@@ -549,6 +549,9 @@ export function App() {
         const dcPlayer = state.players.find((p) => p.id === playerId);
         if (dcPlayer && dcPlayer.isHuman) {
           dcPlayer.isHuman = false;
+          if (state.introPendingIds) {
+            state.introPendingIds = state.introPendingIds.filter((id) => id !== playerId);
+          }
           logEvent(state, `⚠️ [Online] ${name} หลุดการเชื่อมต่อ — ระบบให้ AI ควบคุมแทนชั่วคราว!`, 'warn');
           showMapToast(`⚠️ ${name} หลุดการเชื่อมต่อ (AI ควบคุมแทนชั่วคราว)`, 'warn', 3200);
           rerender(state);
@@ -577,18 +580,26 @@ export function App() {
 
   // Self-healing AI watchdog: if it's an AI turn (e.g. after continuing a save or HMR) and no AI turn is running, resume automatically!
   useEffect(() => {
-    if (screen !== 'game' || !state || state.winner || battle || modal || sealAlert) return;
+    if (screen !== 'game' || !state || state.winner || battle || modal || sealAlert || cutscene) return;
+    if (state.introPendingIds && state.introPendingIds.length > 0) return;
     if (onlineSession && onlineSession.role !== 'host') return;
     const activeP = getCurrentPlayer(state);
     if (activeP.isHuman) return;
     if (aiRunningRef.current || aiTimerRef.current !== null) return;
     const kick = window.setTimeout(() => {
-      if (!aiRunningRef.current && aiTimerRef.current === null && state && !state.winner && !getCurrentPlayer(state).isHuman) {
+      if (
+        !aiRunningRef.current &&
+        aiTimerRef.current === null &&
+        state &&
+        !state.winner &&
+        !(state.introPendingIds && state.introPendingIds.length > 0) &&
+        !getCurrentPlayer(state).isHuman
+      ) {
         scheduleNextAi(state);
       }
     }, 380);
     return () => window.clearTimeout(kick);
-  }, [screen, state, battle, modal, sealAlert, onlineSession, tick]);
+  }, [screen, state, battle, modal, sealAlert, cutscene, onlineSession, tick]);
 
   if (screen === 'title' || !state) {
     return <TitleScreen onStartNew={handleStartNew} onContinue={handleContinue} onStartOnline={handleStartOnline} />;
@@ -603,6 +614,7 @@ export function App() {
 
   const scheduleNextAi = (st: GameState) => {
     if (st.winner) return;
+    if (st.introPendingIds && st.introPendingIds.length > 0) return;
     if (onlineSession && onlineSession.role !== 'host') return;
     const active = getCurrentPlayer(st);
     if (!active.isHuman) {
@@ -1717,7 +1729,14 @@ export function App() {
     finishHumanTurn();
   };
 
-  const isHumanPreMove = isLocalHumanTurn && state.phase === 'PRE_MOVE' && !state.winner;
+  const waitingForIntro = Boolean(state.introPendingIds && state.introPendingIds.length > 0);
+  const introWaitingNames = waitingForIntro
+    ? (state.introPendingIds ?? [])
+        .map((id) => state.players.find((p) => p.id === id)?.name)
+        .filter(Boolean)
+        .join(', ')
+    : '';
+  const isHumanPreMove = isLocalHumanTurn && state.phase === 'PRE_MOVE' && !state.winner && !waitingForIntro;
   const fieldCardUsed = state.spellUsedThisTurn || state.diceCardUsedThisTurn;
   const isHumanStepping = isLocalHumanTurn && state.phase === 'STEP_MOVE' && !state.winner;
   const isHumanCityPhase = isLocalHumanTurn && state.phase === 'CITY_ACTION' && !state.winner;
@@ -1891,7 +1910,21 @@ export function App() {
           {/* BOTTOM-OF-MAP ACTION DOCK: LINE Let's Get Rich ROLL DICE / Remaining Steps / Active AI Turn */}
           {!state.winner && (
             <div className="map-bottom-dock">
-              {!isLocalHumanTurn && (() => {
+              {waitingForIntro && (
+                <div className="map-dock-row">
+                  <div className="map-ai-turn-hud" style={{ borderColor: '#f59e0b', boxShadow: '0 0 18px rgba(245,158,11,0.35)' }}>
+                    <span style={{ fontSize: 22 }}>📜</span>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: '#fef08a' }}>
+                      {bi(
+                        `⏳ กำลังรอผู้เล่นอ่านบทนำให้จบก่อนเริ่มเทิร์นที่ 1 (${introWaitingNames || 'กำลังรอ...'})`,
+                        `⏳ Waiting for all players to finish intro (${introWaitingNames || '...'})`
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {!waitingForIntro && !isLocalHumanTurn && (() => {
                 const liveRemoteBattle =
                   state.activeBattle && !state.activeBattle.winner ? state.activeBattle : null;
                 const curInBrawl = Boolean(
@@ -5505,7 +5538,19 @@ export function App() {
                       sfx.playClick();
                       if (isLast) {
                         setModal(null);
-                        showMapToast(bi('⚓ กด ROLL DICE เพื่อก้าวเท้าขึ้นฝั่งจาก Dawn Pier!', '⚓ Tap ROLL DICE to step ashore from Dawn Pier!'), 'gold', 3400);
+                        if (state.introPendingIds && state.introPendingIds.length > 0) {
+                          state.introPendingIds = state.introPendingIds.filter((id) => id !== human.id);
+                          if (state.introPendingIds.length === 0) {
+                            state.introPendingIds = undefined;
+                            logEvent(state, `🎉 ผู้เล่นทุกคนอ่านบทนำเสร็จแล้ว — เริ่มต้นเทิร์นที่ 1!`, 'gold');
+                            showMapToast(bi('🚀 ทุกคนพร้อมแล้ว! เริ่มต้นเทิร์นที่ 1!', '🚀 All players ready! Turn 1 begins!'), 'gold', 3200);
+                          } else {
+                            showMapToast(bi('⏳ พร้อมแล้ว! รอผู้เล่นคนอื่นอ่านบทนำให้จบ...', '⏳ Ready! Waiting for others to finish intro...'), 'cyan', 3200);
+                          }
+                          rerender(state);
+                        } else {
+                          showMapToast(bi('⚓ กด ROLL DICE เพื่อก้าวเท้าขึ้นฝั่งจาก Dawn Pier!', '⚓ Tap ROLL DICE to step ashore from Dawn Pier!'), 'gold', 3400);
+                        }
                       } else {
                         setModal({ type: 'sailor_intro', step: modal.step + 1 });
                       }

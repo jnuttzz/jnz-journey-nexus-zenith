@@ -327,6 +327,7 @@ export interface GameState {
   players: PlayerState[];
   logs: LogEntry[];
   activeBattle?: BattleState | null;
+  introPendingIds?: string[];
   winner: PlayerState | null;
   winReason: string;
 }

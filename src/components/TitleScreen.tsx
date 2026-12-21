@@ -818,6 +818,7 @@ export const TitleScreen: React.FC<Props> = ({ onStartNew, onContinue, onStartOn
               lobbyRivals: rivals,
             });
             startPlayerTurn(initState);
+            initState.introPendingIds = initState.players.filter((p) => p.isHuman).map((p) => p.id);
             onlineManager.broadcastGameStart(initState);
             sfx.playFanfare();
             onStartOnline?.(initState, session);
