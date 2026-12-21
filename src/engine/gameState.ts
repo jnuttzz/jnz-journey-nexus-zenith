@@ -170,6 +170,14 @@ export function createInitialState(config: NewGameConfig = {}): GameState {
     ...aiPlayers,
   ];
 
+  // Randomize Turn Order (Fisher-Yates shuffle) at the start of every match!
+  for (let i = players.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = players[i];
+    players[i] = players[j];
+    players[j] = tmp;
+  }
+
   const state: GameState = {
     round: 1,
     maxRounds,
@@ -204,9 +212,11 @@ export function createInitialState(config: NewGameConfig = {}): GameState {
   };
 
   refreshAllShops(state);
+  const turnOrderText = players.map((pl, idx) => `${idx + 1}. ${pl.name}`).join(' ➜ ');
+  logEvent(state, `🎲 [สุ่มลำดับการเล่น!] ลำดับเทิร์นของเกมนี้: ${turnOrderText}`, 'event');
   logEvent(
     state,
-    `👑 ยินดีต้อนรับ ${playerName} สู่ Journey Nexus Zenith! พระราชาแห่ง Aetherion Capital กำลังตามหาผู้กล้า — จงออกสำรวจเกาะค้นหาเบาะแส 4 ผนึกลับ และเข้าเฝ้าพระราชาเพื่อเปิดเผยความจริง!`,
+    `👑 ยินดีต้อนรับสู่ Journey Nexus Zenith! พระราชาแห่ง Aetherion Capital กำลังตามหาผู้กล้า — จงออกสำรวจเกาะค้นหาเบาะแส 4 ผนึกลับ และเข้าเฝ้าพระราชาเพื่อเปิดเผยความจริง!`,
     'gold'
   );
   return state;
@@ -266,6 +276,7 @@ export function sendPlayerToChurch(state: GameState, player: PlayerState, reason
   const churchId = player.lastChurchId && NODE_MAP[player.lastChurchId] ? player.lastChurchId : 'ch_dawn';
   player.nodeId = churchId;
   player.engagedBattle = null;
+  player.engagedPvp = null;
   player.defeatedCooldown = cd;
   player.hp = Math.max(15, Math.round(player.maxHp * 0.25));
   const churchName = NODE_MAP[churchId]?.name ?? 'Dawn Sanctuary';

@@ -9,15 +9,18 @@ import { CardVisual } from './CardVisual';
 
 interface Props {
   state: GameState;
+  playerId?: string;
   onUpdate: () => void;
   onClose: () => void;
 }
 
-export const BinderModal: React.FC<Props> = ({ state, onUpdate, onClose }) => {
+export const BinderModal: React.FC<Props> = ({ state, playerId, onUpdate, onClose }) => {
   const [tab, setTab] = useState<'deck' | 'equipped' | 'spells' | 'vault'>('deck');
   const [filter, setFilter] = useState<string>('ALL');
   const curP = getCurrentPlayer(state);
-  const human = curP.isHuman ? curP : (state.players.find((p) => p.isHuman) ?? state.players[0]);
+  const human =
+    (playerId ? state.players.find((p) => p.id === playerId) : undefined) ??
+    (curP.isHuman ? curP : (state.players.find((p) => p.isHuman) ?? state.players[0]));
 
   const counts = { PHY: 0, MAG: 0, CMB: 0, OTHER: 0 };
   human.battleDeck.forEach((id) => {

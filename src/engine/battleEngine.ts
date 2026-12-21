@@ -760,8 +760,7 @@ export function endBattleTurn(battle: BattleState): void {
     battle.activeSide = 'enemy';
     startFighterTurn(battle, 'enemy');
   } else {
-    battle.turn += 1;
-    if (battle.turn > battle.maxTurns) {
+    if (battle.turn >= battle.maxTurns) {
       battle.finished = true;
       if (battle.mode === 'pve' || battle.mode === 'meteor') {
         battle.winner = 'pve_pause';
@@ -771,7 +770,7 @@ export function endBattleTurn(battle: BattleState): void {
       } else if (battle.mode === 'pvp') {
         battle.winner = 'pvp_timeout';
         battle.logs.push(
-          `⏳ ครบ ${battle.maxTurns} เทิร์น! ศึกดวล PvP พักศึกชั่วคราว (${battle.player.name} ${battle.player.hp} HP vs ${battle.enemy.name} ${battle.enemy.hp} HP)`
+          `⏳ ครบ ${battle.maxTurns} เทิร์น! ศึกดวล PvP พักศึกชั่วคราว (${battle.player.name} ${battle.player.hp} HP vs ${battle.enemy.name} ${battle.enemy.hp} HP) — สู้ต่อในเทิร์นคู่ต่อสู้!`
         );
       } else {
         battle.winner = 'boss_timeout';
@@ -779,6 +778,7 @@ export function endBattleTurn(battle: BattleState): void {
       }
       return;
     }
+    battle.turn += 1;
     battle.activeSide = 'player';
     startFighterTurn(battle, 'player');
   }

@@ -314,7 +314,7 @@ export function App() {
     setActiveUserId(undefined);
     setState(initialState);
     setBattle(null);
-    setModal(null);
+    setModal({ type: 'sailor_intro', step: 0 });
     setDrawerMode(null);
     setViewingZoneId('z_dawn');
     setViewMode('zone');
@@ -425,6 +425,51 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [screen, state, battle, modal, tick]);
 
+  // Auto-resume paused 3-turn PvP duel when it becomes the opponent's (or initiator's) next turn!
+  useEffect(() => {
+    if (screen !== 'game' || !state || state.winner || battle || modal) return;
+    const activeP = getCurrentPlayer(state);
+    if (!activeP.isHuman || state.phase !== 'PRE_MOVE' || !activeP.engagedPvp) return;
+    if (onlineSession && activeP.id !== onlineSession.localPlayerId) return;
+    const ep = activeP.engagedPvp;
+    const opp = state.players.find((p) => p.id === ep.opponentId);
+    if (!opp || opp.nodeId !== activeP.nodeId || (opp.defeatedCooldown ?? 0) > 0) {
+      activeP.engagedPvp = null;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      sfx.playAlert();
+      focusNodeZone(activeP.nodeId, false);
+      logEvent(
+        state,
+        `⚔️ วนมาเทิร์นของ ${activeP.name}! สู้ต่อศึกดวล PvP กับ ${opp.name} (${activeP.hp} HP vs ${opp.hp} HP)!`,
+        'event'
+      );
+      const b = createBattle({
+        mode: 'pvp',
+        player: activeP,
+        maxTurns: 3,
+        enemyConfig: {
+          id: opp.id,
+          name: opp.name,
+          avatar: opp.avatar,
+          hp: opp.hp,
+          maxHp: opp.maxHp,
+          deck: opp.battleDeck,
+          playerId: opp.id,
+          isHuman: opp.isHuman,
+        },
+      });
+      state.phase = 'BATTLE';
+      state.activeBattle = b;
+      setModal(null);
+      setDrawerMode(null);
+      setBattle(b);
+      rerender(state);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [screen, state, battle, modal, onlineSession, tick]);
+
   // Auto-open Church Recovery modal when it is a defeated human player's turn (1-4 turn cooldown)
   useEffect(() => {
     if (screen !== 'game' || !state || state.winner || battle || modal) return;
@@ -463,9 +508,23 @@ export function App() {
       const prevActiveId = state ? getCurrentPlayer(state)?.id : null;
       const nextActive = getCurrentPlayer(incomingState);
       setState(incomingState);
+      // Sync live Online PvP Battle! If the battle involves this local player, open BattleModal immediately!
+      const incBattle = incomingState.activeBattle ?? null;
+      const battleInvolvesMe = Boolean(
+        incBattle &&
+          (incBattle.player.id === onlineSession.localPlayerId ||
+            incBattle.enemyPlayerId === onlineSession.localPlayerId)
+      );
+      if (battleInvolvesMe && incBattle) {
+        setModal(null);
+        setDrawerMode(null);
+        setBattle(incBattle);
+      } else {
+        setBattle(null);
+      }
       if (nextActive) {
         focusNodeZone(nextActive.nodeId, false);
-        if (nextActive.id === onlineSession.localPlayerId && prevActiveId !== onlineSession.localPlayerId) {
+        if (!battleInvolvesMe && nextActive.id === onlineSession.localPlayerId && prevActiveId !== onlineSession.localPlayerId) {
           sfx.playFanfare();
           showMapToast('✨ ถึงเทิร์นของคุณแล้ว! กดทอยลูกเต๋าได้เลย!', 'gold', 3200);
         }
@@ -1446,14 +1505,19 @@ export function App() {
     if (battle.winner === 'pvp_timeout') {
       if (battle.enemyPlayerId) {
         const opp = state.players.find((p) => p.id === battle.enemyPlayerId);
-        if (opp) opp.hp = Math.max(1, battle.enemy.hp);
+        if (opp) {
+          opp.hp = Math.max(1, battle.enemy.hp);
+          const nextRound = (human.engagedPvp?.roundsElapsed ?? 0) + 1;
+          human.engagedPvp = { opponentId: opp.id, nodeId: human.nodeId, roundsElapsed: nextRound };
+          opp.engagedPvp = { opponentId: human.id, nodeId: opp.nodeId, roundsElapsed: nextRound };
+        }
       }
       logEvent(
         state,
-        `⏳ ครบ ${battle.maxTurns} เทิร์น! ศึกดวล PvP ระหว่าง ${human.name} (${battle.player.hp} HP) กับ ${battle.enemy.name} (${battle.enemy.hp} HP) เสมอ/พักศึก — ส่งเทิร์นให้ผู้เล่นถัดไป!`,
+        `⏳ ครบ ${battle.maxTurns} เทิร์น! พักศึกดวล PvP ระหว่าง ${human.name} (${battle.player.hp} HP) กับ ${battle.enemy.name} (${battle.enemy.hp} HP) — จะสู้ต่อในเทิร์นคู่ต่อสู้!`,
         'warn'
       );
-      showMapToast(`⏳ ครบ ${battle.maxTurns} เทิร์น PvP — พักศึกชั่วคราว!`, 'warn', 2800);
+      showMapToast(`⏳ ครบ ${battle.maxTurns} เทิร์น PvP — สู้ต่อในเทิร์นถัดไป!`, 'warn', 2800);
       setBattle(null);
       finishHumanTurn();
       return;
@@ -1535,9 +1599,11 @@ export function App() {
           return;
         }
       } else if (battle.mode === 'pvp' && battle.enemyPlayerId) {
+        human.engagedPvp = null;
         human.stats.pvpWon += 1;
         awardFame(state, human, 60, `ชนะดวล PvP กับ ${battle.enemy.name}`);
         const loser = state.players.find((p) => p.id === battle.enemyPlayerId)!;
+        loser.engagedPvp = null;
         sendPlayerToChurch(state, loser, `พ่ายแพ้ดวล PvP ให้ ${human.name}`);
         loser.buffs.safeBubble = 2;
         setBattle(null);
@@ -1600,11 +1666,13 @@ export function App() {
       }
     } else {
       human.engagedBattle = null;
+      human.engagedPvp = null;
       const lost = Math.round(human.gold * 0.2);
       human.gold -= lost;
       if (battle.isHotseatPvp && battle.enemyPlayerId) {
         const victor = state.players.find((p) => p.id === battle.enemyPlayerId);
         if (victor) {
+          victor.engagedPvp = null;
           victor.hp = Math.max(1, battle.enemy.hp);
           victor.gold += lost + battle.enemy.goldEarned;
           victor.stats.battlesWon += 1;
@@ -1704,7 +1772,14 @@ export function App() {
                     style={{ filter: `drop-shadow(0 0 4px ${ph.color})` }}
                   />
                   <span style={{ color: isActive ? '#fff' : '#94a3b8' }}>
-                    {pl.engagedBattle ? '⚔️ ' : ''}{shortN}
+                    {(pl.engagedBattle ||
+                      pl.engagedPvp ||
+                      (state.activeBattle &&
+                        !state.activeBattle.winner &&
+                        (state.activeBattle.player.id === pl.id || state.activeBattle.enemyPlayerId === pl.id)))
+                      ? '⚔️ '
+                      : ''}
+                    {shortN}
                   </span>
                 </button>
               );
@@ -1755,6 +1830,7 @@ export function App() {
                 viewingZoneId={viewingZoneId}
                 reachablePaths={reachablePaths}
                 showReachableGuide={showReachableGuide}
+                localPlayerId={human.id}
                 onChangeViewMode={(m) => { sfx.playClick(); setViewMode(m); }}
                 onSelectZone={(zId) => { sfx.playClick(); setViewingZoneId(zId); }}
                 onWorldZoneClick={(zId) => { sfx.playClick(); setModal({ type: 'inspect_zone', zoneId: zId }); }}
@@ -1767,22 +1843,58 @@ export function App() {
           {/* BOTTOM-OF-MAP ACTION DOCK: LINE Let's Get Rich ROLL DICE / Remaining Steps / Active AI Turn */}
           {!state.winner && (
             <div className="map-bottom-dock">
-              {!isLocalHumanTurn && (
-                <div className="map-dock-row">
-                  <div className="map-ai-turn-hud" style={{ borderColor: getHeroByAvatarOrId(cur.avatar).color }}>
-                    <img
-                      src={getHeroPoseSprite(cur.avatar, state.stepsLeft > 0 ? 'walk' : 'idle')}
-                      alt={cur.name}
-                      style={{ width: 40, height: 40, objectFit: 'contain', filter: `drop-shadow(0 0 7px ${getHeroByAvatarOrId(cur.avatar).color})` }}
-                    />
-                    <div style={{ fontSize: 13.5, fontWeight: 700, color: '#f8fafc' }}>
-                      {cur.isHuman
-                        ? bi(`🌐 กำลังรอเทิร์นของ ${cur.name} (ผู้เล่น Online)...`, `🌐 Waiting for ${cur.name} (Online)...`)
-                        : (aiTurnBanner || bi(`⏳ กำลังถึงเทิร์นของ ${cur.name}...`, `⏳ ${cur.name}'s Turn...`))}
+              {!isLocalHumanTurn && (() => {
+                const liveRemoteBattle =
+                  state.activeBattle && !state.activeBattle.winner ? state.activeBattle : null;
+                const curInBrawl = Boolean(
+                  cur.engagedBattle ||
+                    cur.engagedPvp ||
+                    (liveRemoteBattle &&
+                      (liveRemoteBattle.player.id === cur.id || liveRemoteBattle.enemyPlayerId === cur.id))
+                );
+                return (
+                  <div className="map-dock-row">
+                    <div
+                      className="map-ai-turn-hud"
+                      style={{
+                        borderColor: curInBrawl ? '#ef4444' : getHeroByAvatarOrId(cur.avatar).color,
+                        boxShadow: curInBrawl ? '0 0 18px rgba(239,68,68,0.45)' : undefined,
+                      }}
+                    >
+                      {curInBrawl ? (
+                        <div className="bottom-brawl-wrap" style={{ width: 42, height: 42, flexShrink: 0 }}>
+                          <img
+                            src="/assets/map_nodes/combat_brawl_1.png"
+                            alt="In Battle"
+                            className="bottom-brawl-img brawl-frame-1"
+                          />
+                          <img
+                            src="/assets/map_nodes/combat_brawl_2.png"
+                            alt="In Battle"
+                            className="bottom-brawl-img brawl-frame-2"
+                          />
+                        </div>
+                      ) : (
+                        <img
+                          src={getHeroPoseSprite(cur.avatar, state.stepsLeft > 0 ? 'walk' : 'idle')}
+                          alt={cur.name}
+                          style={{ width: 40, height: 40, objectFit: 'contain', filter: `drop-shadow(0 0 7px ${getHeroByAvatarOrId(cur.avatar).color})` }}
+                        />
+                      )}
+                      <div style={{ fontSize: 13.5, fontWeight: 700, color: curInBrawl ? '#fef08a' : '#f8fafc' }}>
+                        {curInBrawl && liveRemoteBattle
+                          ? bi(
+                              `⚔️ ${cur.name} กำลังตะลุมบอนกับ ${liveRemoteBattle.enemy.name}!`,
+                              `⚔️ ${cur.name} is battling ${liveRemoteBattle.enemy.name}!`
+                            )
+                          : cur.isHuman
+                          ? bi(`🌐 กำลังรอเทิร์นของ ${cur.name} (ผู้เล่น Online)...`, `🌐 Waiting for ${cur.name} (Online)...`)
+                          : (aiTurnBanner || bi(`⏳ กำลังถึงเทิร์นของ ${cur.name}...`, `⏳ ${cur.name}'s Turn...`))}
+                      </div>
                     </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               {isHumanPreMove && !diceAnim && (
                 <div className="map-dock-row">
@@ -2226,14 +2338,23 @@ export function App() {
               (pl.buffs.battleWard ?? 0) +
               (pl.battleDeck.includes('U07') ? 6 : 0) +
               (pl.battleDeck.includes('L04') ? 10 : 0);
+            const liveBattleHere = Boolean(
+              state.activeBattle &&
+                !state.activeBattle.winner &&
+                (state.activeBattle.player.id === pl.id || state.activeBattle.enemyPlayerId === pl.id)
+            );
+            const inBrawl = Boolean(pl.engagedBattle || pl.engagedPvp || liveBattleHere);
+            const isPvpBrawl = Boolean(
+              pl.engagedPvp || (liveBattleHere && state.activeBattle?.mode === 'pvp')
+            );
             return (
               <button
                 key={pl.id}
                 type="button"
-                className={`bottom-hero-card ${isTurn ? 'active-turn' : ''} ${pl.engagedBattle ? 'in-battle' : ''}`}
+                className={`bottom-hero-card ${isTurn ? 'active-turn' : ''} ${inBrawl ? 'in-battle' : ''}`}
                 style={{
-                  borderColor: pl.engagedBattle ? '#ef4444' : isTurn ? ph.color : `${ph.color}44`,
-                  boxShadow: pl.engagedBattle
+                  borderColor: inBrawl ? '#ef4444' : isTurn ? ph.color : `${ph.color}44`,
+                  boxShadow: inBrawl
                     ? '0 0 16px rgba(239,68,68,0.45), inset 0 0 12px rgba(239,68,68,0.18)'
                     : isTurn
                     ? `0 0 16px ${ph.color}44, inset 0 0 12px ${ph.color}1a`
@@ -2245,11 +2366,11 @@ export function App() {
                 <div
                   className="bottom-hero-avatar"
                   style={{
-                    borderColor: pl.engagedBattle ? '#ef4444' : isTurn ? ph.color : `${ph.color}66`,
+                    borderColor: inBrawl ? '#ef4444' : isTurn ? ph.color : `${ph.color}66`,
                     background: `radial-gradient(circle, ${ph.color}2a 0%, rgba(9,15,29,0.92) 75%)`,
                   }}
                 >
-                  {pl.engagedBattle ? (
+                  {inBrawl ? (
                     <div className="bottom-brawl-wrap">
                       <img
                         src="/assets/map_nodes/combat_brawl_1.png"
@@ -2291,9 +2412,9 @@ export function App() {
                     <strong style={{ color: ph.color }}>
                       {isTurn ? '▶ ' : ''}{shortName}
                     </strong>
-                    {pl.engagedBattle ? (
+                    {inBrawl ? (
                       <span className="bottom-hero-battle-pill">
-                        ⚔️ {bi('กำลังสู้อยู่', 'In Battle')}
+                        ⚔️ {isPvpBrawl ? bi('กำลังดวล PvP', 'PvP Duel') : bi('กำลังสู้อยู่', 'In Battle')}
                       </span>
                     ) : (pl.defeatedCooldown ?? 0) > 0 ? (
                       <span
@@ -2335,11 +2456,19 @@ export function App() {
       </footer>
 
       {/* MODALS */}
-      {battle && <BattleModal battle={battle} onUpdate={() => rerender()} onConclude={handleConcludeBattle} />}
+      {battle && (
+        <BattleModal
+          battle={battle}
+          onlineLocalPlayerId={onlineSession?.localPlayerId}
+          onUpdate={() => rerender()}
+          onConclude={handleConcludeBattle}
+        />
+      )}
 
       {modal?.type === 'city' && (
         <CityModal
           state={state}
+          playerId={human.id}
           cityId={modal.cityId}
           onUpdate={() => rerender()}
           onClose={() => setModal(null)}
@@ -2439,11 +2568,12 @@ export function App() {
         />
       )}
 
-      {modal?.type === 'binder' && <BinderModal state={state} onUpdate={() => rerender()} onClose={() => setModal(null)} />}
+      {modal?.type === 'binder' && <BinderModal state={state} playerId={human.id} onUpdate={() => rerender()} onClose={() => setModal(null)} />}
 
       {modal?.type === 'quest' && (
         <QuestModal
           state={state}
+          playerId={human.id}
           onUpdate={() => rerender()}
           onFocusCity={(cid) => focusNodeZone(cid, false)}
           onClose={() => setModal(null)}
@@ -3318,31 +3448,89 @@ export function App() {
                 <button className="btn btn-sm btn-ghost" onClick={() => setModal(null)}>ปิด</button>
               </div>
 
-              {target.engagedBattle && (
-                <div
-                  style={{
-                    marginBottom: 12,
-                    padding: '10px 14px',
-                    borderRadius: 12,
-                    background: 'rgba(127, 29, 29, 0.42)',
-                    border: '1.5px solid rgba(239, 68, 68, 0.72)',
-                    color: '#fef08a',
-                    fontSize: 13.5,
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 10,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <span>
-                    ⚔️ <strong>กำลังติดพันการต่อสู้:</strong> {target.engagedBattle.monsterIcon} {target.engagedBattle.monsterName}
-                  </span>
-                  <strong style={{ color: '#fca5a5' }}>
-                    ❤️ HP มอนสเตอร์: {target.engagedBattle.monsterHp}/{target.engagedBattle.monsterMaxHp}
-                  </strong>
-                </div>
-              )}
+              {(() => {
+                const liveB =
+                  state.activeBattle &&
+                  !state.activeBattle.winner &&
+                  (state.activeBattle.player.id === target.id || state.activeBattle.enemyPlayerId === target.id)
+                    ? state.activeBattle
+                    : null;
+                if (target.engagedBattle) {
+                  return (
+                    <div
+                      style={{
+                        marginBottom: 12,
+                        padding: '10px 14px',
+                        borderRadius: 12,
+                        background: 'rgba(127, 29, 29, 0.42)',
+                        border: '1.5px solid rgba(239, 68, 68, 0.72)',
+                        color: '#fef08a',
+                        fontSize: 13.5,
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 10,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span>
+                        ⚔️ <strong>กำลังติดพันการต่อสู้:</strong> {target.engagedBattle.monsterIcon} {target.engagedBattle.monsterName}
+                      </span>
+                      <strong style={{ color: '#fca5a5' }}>
+                        ❤️ HP มอนสเตอร์: {target.engagedBattle.monsterHp}/{target.engagedBattle.monsterMaxHp}
+                      </strong>
+                    </div>
+                  );
+                }
+                if (liveB) {
+                  const foeName =
+                    liveB.player.id === target.id ? liveB.enemy.name : liveB.player.name;
+                  return (
+                    <div
+                      style={{
+                        marginBottom: 12,
+                        padding: '10px 14px',
+                        borderRadius: 12,
+                        background: 'rgba(127, 29, 29, 0.42)',
+                        border: '1.5px solid rgba(239, 68, 68, 0.72)',
+                        color: '#fef08a',
+                        fontSize: 13.5,
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 10,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span>
+                        ⚔️ <strong>กำลังตะลุมบอนอยู่ตอนนี้:</strong> vs {foeName}
+                      </span>
+                      <strong style={{ color: '#fca5a5' }}>
+                        🔥 Turn {Math.min(liveB.turn, liveB.maxTurns)}/{liveB.maxTurns}
+                      </strong>
+                    </div>
+                  );
+                }
+                if (target.engagedPvp) {
+                  const pvpOpp = state.players.find((p) => p.id === target.engagedPvp?.opponentId);
+                  return (
+                    <div
+                      style={{
+                        marginBottom: 12,
+                        padding: '10px 14px',
+                        borderRadius: 12,
+                        background: 'rgba(127, 29, 29, 0.42)',
+                        border: '1.5px solid rgba(239, 68, 68, 0.72)',
+                        color: '#fef08a',
+                        fontSize: 13.5,
+                      }}
+                    >
+                      ⚔️ <strong>กำลังติดพันดวล PvP:</strong> vs {pvpOpp?.name ?? 'ผู้เล่นอื่น'} (รอสู้ต่อเทิร์นถัดไป)
+                    </div>
+                  );
+                }
+                return null;
+              })()}
 
               <div className="panel" style={{ borderColor: `${hero.color}55`, fontSize: 12.5, marginBottom: 10 }}>
                 <strong style={{ color: hero.color }}>✦ Passive — {hero.passiveName}:</strong> {hero.passiveDesc}
@@ -3389,8 +3577,8 @@ export function App() {
                 )}
               </div>
 
-              {/* Fog of War for AI vs Full Details for Human */}
-              {target.isHuman ? (
+              {/* Fog of War for rivals (AI & other players) vs Full Details for own hero */}
+              {target.id === human.id ? (
                 <div style={{ display: 'flex', gap: 8 }}>
                   <button className="btn btn-binder" onClick={() => setModal({ type: 'binder' })}>📘 เปิดดูสมุด Binder ของคุณ</button>
                 </div>

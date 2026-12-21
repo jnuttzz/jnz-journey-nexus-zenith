@@ -11,14 +11,15 @@ import { CardVisual } from './CardVisual';
 
 interface Props {
   state: GameState;
+  playerId?: string;
   onUpdate: () => void;
   onFocusCity: (cityId: string) => void;
   onClose: () => void;
 }
 
-export const QuestModal: React.FC<Props> = ({ state, onUpdate, onFocusCity, onClose }) => {
+export const QuestModal: React.FC<Props> = ({ state, playerId, onUpdate, onFocusCity, onClose }) => {
   const [claimedReward, setClaimedReward] = useState<{ title: string; cardId: string; gold: number } | null>(null);
-  const human = state.players[0];
+  const human = (playerId ? state.players.find((p) => p.id === playerId) : undefined) ?? state.players[0];
   const questCities = CITIES.filter((c) => !!getCityQuest(state, c.id));
   const activeSecretId = human.activeQuests.find((id) => !!getSecretQuestById(id)) ?? null;
   const activeCityQuestId = human.activeQuests.find((id) => !getSecretQuestById(id)) ?? null;

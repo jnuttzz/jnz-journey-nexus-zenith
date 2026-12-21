@@ -1,0 +1,24 @@
+{
+  "name": "JNZ: Journey Nexus Zenith",
+  "short_name": "JNZ",
+  "description": "Board & Battle Card RPG — Cross-platform for Desktop, Tablet, iOS & Android",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#070d1a",
+  "theme_color": "#070d1a",
+  "icons": [
+    {
+      "src": "/assets/ui/jnz_logo.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/assets/ui/jnz_logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

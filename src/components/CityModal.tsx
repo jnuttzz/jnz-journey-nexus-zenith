@@ -12,6 +12,7 @@ import { CardVisual } from './CardVisual';
 
 interface Props {
   state: GameState;
+  playerId?: string;
   cityId: string;
   onUpdate: () => void;
   onClose: () => void;
@@ -21,10 +22,12 @@ interface Props {
   onTalkNpc?: (cityId: string) => void;
 }
 
-export const CityModal: React.FC<Props> = ({ state, cityId, onUpdate, onClose, onEndTurn, onChallengeDemonKing, onFocusCity, onTalkNpc }) => {
+export const CityModal: React.FC<Props> = ({ state, playerId, cityId, onUpdate, onClose, onEndTurn, onChallengeDemonKing, onFocusCity, onTalkNpc }) => {
   const [tab, setTab] = useState<'shop' | 'quest' | 'sell' | 'king'>('shop');
   const curP = getCurrentPlayer(state);
-  const human = curP.isHuman ? curP : (state.players.find((p) => p.isHuman) ?? state.players[0]);
+  const human =
+    (playerId ? state.players.find((p) => p.id === playerId) : undefined) ??
+    (curP.isHuman ? curP : (state.players.find((p) => p.isHuman) ?? state.players[0]));
   const city = NODE_MAP[cityId];
   if (!city) return null;
 

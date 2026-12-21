@@ -1,3 +1,20 @@
+import {
+  DbBackendMode,
+  getDbMode,
+  hashPasswordLegacy,
+  hashPasswordSecure,
+  idbGetUser,
+  idbPutUser,
+  isSupabaseConfigured,
+  sbGetUser,
+  sbInsertUser,
+  sbPatchUser,
+  verifyPassword,
+} from './userDb';
+
+export type { DbBackendMode };
+export { getDbMode };
+
 export interface UserStats {
   gamesPlayed: number;
   wins: number;
@@ -31,15 +48,20 @@ export function getUserStats(user: UserProfile | null | undefined): UserStats {
 
 const USERS_KEY = 'jnz_users_v1';
 const SESSION_KEY = 'jnz_session_user_v1';
+const DEFAULT_STARTER_DECK = ['C01', 'C07', 'C13', 'C16', 'C17', 'C23', 'C25', 'C28', 'C31', 'C19', 'R24', 'R28'];
 
-// Lightweight deterministic hash for local prototype accounts
-function hashPassword(userId: string, password: string): string {
-  const input = `${userId.toLowerCase()}::jnz_salt::${password}`;
-  let h = 5381;
-  for (let i = 0; i < input.length; i++) {
-    h = ((h << 5) + h + input.charCodeAt(i)) >>> 0;
+function validateUserCredentials(userIdRaw: string, password: string): { ok: true; userId: string } | { ok: false; error: string } {
+  const userId = userIdRaw.trim();
+  if (userId.length < 3 || userId.length > 18) {
+    return { ok: false, error: 'User ID ต้องมีความยาว 3–18 ตัวอักษร' };
   }
-  return h.toString(16);
+  if (!/^[a-zA-Z0-9_]+$/.test(userId)) {
+    return { ok: false, error: 'User ID ใช้ได้เฉพาะภาษาอังกฤษ ตัวเลข และ _ เท่านั้น' };
+  }
+  if (password.length < 4) {
+    return { ok: false, error: 'Password ต้องมีความยาวอย่างน้อย 4 ตัวอักษร' };
+  }
+  return { ok: true, userId };
 }
 
 function readUsers(): Record<string, UserProfile> {
@@ -59,18 +81,119 @@ function writeUsers(users: Record<string, UserProfile>): void {
   }
 }
 
-export function registerUser(userIdRaw: string, password: string): { ok: boolean; error?: string; user?: UserProfile } {
-  const userId = userIdRaw.trim();
-  if (userId.length < 3 || userId.length > 18) {
-    return { ok: false, error: 'User ID ต้องมีความยาว 3–18 ตัวอักษร' };
-  }
-  if (!/^[a-zA-Z0-9_]+$/.test(userId)) {
-    return { ok: false, error: 'User ID ใช้ได้เฉพาะภาษาอังกฤษ ตัวเลข และ _ เท่านั้น' };
-  }
-  if (password.length < 4) {
-    return { ok: false, error: 'Password ต้องมีความยาวอย่างน้อย 4 ตัวอักษร' };
+function cacheUserLocally(profile: UserProfile): void {
+  const key = profile.userId.toLowerCase();
+  const users = readUsers();
+  users[key] = profile;
+  writeUsers(users);
+  void idbPutUser(profile);
+}
+
+// ==================== ASYNC DATABASE AUTH (SUPABASE + INDEXEDDB) ====================
+export async function registerUserAsync(
+  userIdRaw: string,
+  password: string
+): Promise<{ ok: boolean; error?: string; user?: UserProfile }> {
+  const check = validateUserCredentials(userIdRaw, password);
+  if (!check.ok) return { ok: false, error: check.error };
+  const userId = check.userId;
+  const key = userId.toLowerCase();
+
+  const passwordHash = await hashPasswordSecure(userId, password);
+  const profile: UserProfile = {
+    userId,
+    passwordHash,
+    avatar: '🧭',
+    presetDeck: [...DEFAULT_STARTER_DECK],
+    stats: getUserStats(null),
+    createdAt: Date.now(),
+  };
+
+  if (isSupabaseConfigured()) {
+    try {
+      const existingRemote = await sbGetUser(key);
+      if (existingRemote) {
+        return { ok: false, error: 'User ID นี้ถูกใช้งานแล้วในฐานข้อมูล กรุณาใช้ชื่ออื่นหรือเข้าสู่ระบบ' };
+      }
+      const created = await sbInsertUser(profile);
+      cacheUserLocally(created);
+      localStorage.setItem(SESSION_KEY, key);
+      return { ok: true, user: created };
+    } catch (err) {
+      if (err instanceof Error && err.message === 'USER_EXISTS') {
+        return { ok: false, error: 'User ID นี้ถูกใช้งานแล้วในฐานข้อมูล กรุณาใช้ชื่ออื่นหรือเข้าสู่ระบบ' };
+      }
+      return {
+        ok: false,
+        error: err instanceof Error ? `เชื่อมต่อฐานข้อมูลไม่สำเร็จ: ${err.message}` : 'เชื่อมต่อฐานข้อมูลไม่สำเร็จ',
+      };
+    }
   }
 
+  // Local structured database (IndexedDB + localStorage mirror)
+  const existingIdb = await idbGetUser(key);
+  const existingLocal = readUsers()[key];
+  if (existingIdb || existingLocal) {
+    return { ok: false, error: 'User ID นี้ถูกใช้งานแล้ว กรุณาใช้ชื่ออื่นหรือเข้าสู่ระบบ' };
+  }
+
+  cacheUserLocally(profile);
+  localStorage.setItem(SESSION_KEY, key);
+  return { ok: true, user: profile };
+}
+
+export async function loginUserAsync(
+  userIdRaw: string,
+  password: string
+): Promise<{ ok: boolean; error?: string; user?: UserProfile }> {
+  const userId = userIdRaw.trim();
+  const key = userId.toLowerCase();
+  if (!userId) {
+    return { ok: false, error: 'กรุณากรอก User ID' };
+  }
+
+  let existing: UserProfile | null = null;
+  if (isSupabaseConfigured()) {
+    try {
+      existing = await sbGetUser(key);
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? `เชื่อมต่อฐานข้อมูลไม่สำเร็จ: ${err.message}` : 'เชื่อมต่อฐานข้อมูลไม่สำเร็จ',
+      };
+    }
+  } else {
+    existing = (await idbGetUser(key)) ?? readUsers()[key] ?? null;
+  }
+
+  if (!existing) {
+    return { ok: false, error: 'ไม่พบ User ID นี้ในระบบ กรุณาสมัครสมาชิกก่อน' };
+  }
+
+  const valid = await verifyPassword(existing.userId, password, existing.passwordHash);
+  if (!valid) {
+    return { ok: false, error: 'Password ไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง' };
+  }
+
+  // Automatically upgrade legacy hash to SHA-256 on successful login
+  if (!existing.passwordHash.startsWith('sha256$')) {
+    const upgradedHash = await hashPasswordSecure(existing.userId, password);
+    existing = { ...existing, passwordHash: upgradedHash };
+    if (isSupabaseConfigured()) {
+      void sbPatchUser(existing.userId, { password_hash: upgradedHash });
+    }
+  }
+
+  cacheUserLocally(existing);
+  localStorage.setItem(SESSION_KEY, key);
+  return { ok: true, user: existing };
+}
+
+// ==================== SYNC COMPATIBILITY HELPERS ====================
+export function registerUser(userIdRaw: string, password: string): { ok: boolean; error?: string; user?: UserProfile } {
+  const check = validateUserCredentials(userIdRaw, password);
+  if (!check.ok) return { ok: false, error: check.error };
+  const userId = check.userId;
   const key = userId.toLowerCase();
   const users = readUsers();
   if (users[key]) {
@@ -79,13 +202,13 @@ export function registerUser(userIdRaw: string, password: string): { ok: boolean
 
   const profile: UserProfile = {
     userId,
-    passwordHash: hashPassword(userId, password),
+    passwordHash: hashPasswordLegacy(userId, password),
     avatar: '🧭',
-    presetDeck: ['C01', 'C07', 'C13', 'C16', 'C17', 'C23', 'C25', 'C28', 'C31', 'C19', 'R24', 'R28'],
+    presetDeck: [...DEFAULT_STARTER_DECK],
+    stats: getUserStats(null),
     createdAt: Date.now(),
   };
-  users[key] = profile;
-  writeUsers(users);
+  cacheUserLocally(profile);
   localStorage.setItem(SESSION_KEY, key);
   return { ok: true, user: profile };
 }
@@ -98,7 +221,7 @@ export function loginUser(userIdRaw: string, password: string): { ok: boolean; e
   if (!existing) {
     return { ok: false, error: 'ไม่พบ User ID นี้ในระบบ กรุณาสมัครสมาชิกก่อน' };
   }
-  if (existing.passwordHash !== hashPassword(existing.userId, password)) {
+  if (existing.passwordHash !== hashPasswordLegacy(existing.userId, password)) {
     return { ok: false, error: 'Password ไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง' };
   }
   localStorage.setItem(SESSION_KEY, key);
@@ -131,7 +254,10 @@ export function saveUserPreset(userId: string, presetDeck: string[], avatar: str
   if (!user) return null;
   user.presetDeck = [...presetDeck];
   user.avatar = avatar;
-  writeUsers(users);
+  cacheUserLocally(user);
+  if (isSupabaseConfigured()) {
+    void sbPatchUser(user.userId, { preset_deck: [...presetDeck], avatar });
+  }
   return { ...user };
 }
 
@@ -141,7 +267,10 @@ export function resetUserPreset(userId: string): UserProfile | null {
   const user = users[key];
   if (!user) return null;
   user.presetDeck = [];
-  writeUsers(users);
+  cacheUserLocally(user);
+  if (isSupabaseConfigured()) {
+    void sbPatchUser(user.userId, { preset_deck: [] });
+  }
   return { ...user };
 }
 
@@ -194,6 +323,9 @@ export function recordUserStat(
   }
   if (!changed) return user;
   user.stats = cur;
-  writeUsers(users);
+  cacheUserLocally(user);
+  if (isSupabaseConfigured()) {
+    void sbPatchUser(user.userId, { stats: { ...cur } });
+  }
   return { ...user, stats: { ...cur } };
 }

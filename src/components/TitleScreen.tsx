@@ -2,17 +2,18 @@ import React, { useEffect, useRef, useState } from 'react';
 import { sfx } from '../audio/sfx';
 import { getHeroPoseSprite } from '../data/assets';
 import { CARDS, getCard, RARITIES } from '../data/cards';
-import { getHeroByAvatarOrId, HERO_CHARACTERS } from '../data/characters';
+import { getHeroByAvatarOrId, getHeroCardAffinity, HERO_CHARACTERS } from '../data/characters';
 import { createInitialState, hasSavedGame, NewGameConfig } from '../engine/gameState';
 import { startPlayerTurn } from '../engine/boardEngine';
 import { formatRoomCode, onlineManager, OnlineRoomSnapshot, OnlineSessionInfo } from '../engine/onlineSync';
 import {
   getCurrentSessionUser,
+  getDbMode,
   getUserStats,
-  loginUser,
+  loginUserAsync,
   logoutUser,
   recordUserStat,
-  registerUser,
+  registerUserAsync,
   resetUserPreset,
   saveUserPreset,
   UserProfile,
@@ -168,35 +169,47 @@ export const TitleScreen: React.FC<Props> = ({ onStartNew, onContinue, onStartOn
     setLobbyRivalDecks(picked.map((id) => [...getHeroByAvatarOrId(id).starterDeck]));
   };
 
-  const handleAuthSubmit = (e: React.FormEvent) => {
+  const [authBusy, setAuthBusy] = useState(false);
+  const dbMode = getDbMode();
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (authBusy) return;
     setAuthError('');
-    const res = authTab === 'register' ? registerUser(userIdInput, passwordInput) : loginUser(userIdInput, passwordInput);
-    if (!res.ok || !res.user) {
-      sfx.playAlert();
-      setAuthError(res.error || 'เกิดข้อผิดพลาด');
-      return;
-    }
-    sfx.playFanfare();
-    const h = getHeroByAvatarOrId(res.user.avatar);
-    const nextDeck = res.user.presetDeck.length === DECK_SIZE ? [...res.user.presetDeck] : [...h.starterDeck];
-    setUser(res.user);
-    setAvatar(h.avatar);
-    setDeck(nextDeck);
-    // Ensure no AI rival duplicates the logged-in player's hero
-    setLobbyRivalHeroIds((prev) => {
-      const used = new Set<string>([h.id]);
-      return prev.map((rid) => {
-        if (!used.has(rid)) {
-          used.add(rid);
-          return rid;
-        }
-        const replacement = HERO_CHARACTERS.find((c) => !used.has(c.id))?.id ?? rid;
-        used.add(replacement);
-        return replacement;
+    setAuthBusy(true);
+    try {
+      const res =
+        authTab === 'register'
+          ? await registerUserAsync(userIdInput, passwordInput)
+          : await loginUserAsync(userIdInput, passwordInput);
+      if (!res.ok || !res.user) {
+        sfx.playAlert();
+        setAuthError(res.error || 'เกิดข้อผิดพลาด');
+        return;
+      }
+      sfx.playFanfare();
+      const h = getHeroByAvatarOrId(res.user.avatar);
+      const nextDeck = res.user.presetDeck.length === DECK_SIZE ? [...res.user.presetDeck] : [...h.starterDeck];
+      setUser(res.user);
+      setAvatar(h.avatar);
+      setDeck(nextDeck);
+      // Ensure no AI rival duplicates the logged-in player's hero
+      setLobbyRivalHeroIds((prev) => {
+        const used = new Set<string>([h.id]);
+        return prev.map((rid) => {
+          if (!used.has(rid)) {
+            used.add(rid);
+            return rid;
+          }
+          const replacement = HERO_CHARACTERS.find((c) => !used.has(c.id))?.id ?? rid;
+          used.add(replacement);
+          return replacement;
+        });
       });
-    });
-    setPasswordInput('');
+      setPasswordInput('');
+    } finally {
+      setAuthBusy(false);
+    }
   };
 
   const handleLogout = () => {
@@ -559,10 +572,29 @@ export const TitleScreen: React.FC<Props> = ({ onStartNew, onContinue, onStartOn
 
             {authError && <div className="auth-error">⚠️ {authError}</div>}
 
-            <button type="submit" className="btn btn-roll" style={{ width: '100%', marginTop: 6, fontSize: 15 }}>
-              {authTab === 'register' ? bi('✨ สร้างบัญชีและจัดเด็คเริ่มต้น', '✨ Create Account & Build Deck') : bi('🚀 เข้าสู่ระบบ', '🚀 Sign In')}
+            <button type="submit" disabled={authBusy} className="btn btn-roll" style={{ width: '100%', marginTop: 6, fontSize: 15 }}>
+              {authBusy
+                ? bi('⏳ กำลังเชื่อมต่อฐานข้อมูล...', '⏳ Connecting to database...')
+                : authTab === 'register'
+                ? bi('✨ สร้างบัญชีและจัดเด็คเริ่มต้น', '✨ Create Account & Build Deck')
+                : bi('🚀 เข้าสู่ระบบ', '🚀 Sign In')}
             </button>
           </form>
+
+          <div style={{ display: 'flex', justifyContent: 'center', marginTop: 12 }}>
+            <span
+              className="pill"
+              style={{
+                fontSize: 11.5,
+                borderColor: dbMode === 'supabase' ? '#10b981' : '#38bdf8',
+                color: dbMode === 'supabase' ? '#6ee7b7' : '#7dd3fc',
+              }}
+            >
+              {dbMode === 'supabase'
+                ? bi('☁️ ฐานข้อมูลออนไลน์: Supabase (SHA-256)', '☁️ Cloud DB: Supabase (SHA-256)')
+                : bi('💾 ฐานข้อมูลในเครื่อง: IndexedDB (SHA-256)', '💾 Local DB: IndexedDB (SHA-256)')}
+            </span>
+          </div>
 
           <p style={{ textAlign: 'center', fontSize: 12, color: 'var(--text-dim)', marginTop: 14 }}>
             {bi(
@@ -783,6 +815,264 @@ export const TitleScreen: React.FC<Props> = ({ onStartNew, onContinue, onStartOn
             sfx.playFanfare();
             onStartOnline?.(initState, session);
           };
+
+          if (setupStep === 'deck') {
+            const oDeck = myOnlineSlot ? myOnlineSlot.deck : safeDeck;
+            const oPlayerName = myOnlineSlot ? myOnlineSlot.name : `@${user.userId}`;
+            const oCommon = oDeck.filter((id) => getCard(id)?.rarity === 'common').length;
+            const oRare = oDeck.filter((id) => getCard(id)?.rarity === 'rare').length;
+            const oDeckCounts: Record<string, number> = {};
+            oDeck.forEach((id) => (oDeckCounts[id] = (oDeckCounts[id] || 0) + 1));
+            const oArchCounts = {
+              PHY: oDeck.filter((id) => getCard(id)?.arch === 'PHY').length,
+              MAG: oDeck.filter((id) => getCard(id)?.arch === 'MAG').length,
+              CMB: oDeck.filter((id) => getCard(id)?.arch === 'CMB').length,
+              UNI: oDeck.filter((id) => getCard(id)?.arch === 'UNI').length,
+            };
+            const oPool = STARTER_POOL_CARDS.filter(
+              (c) => (filter === 'ALL' || c.arch === filter) && (rarityFilter === 'ALL' || c.rarity === rarityFilter)
+            );
+            const setOnlineDeck = (next: string[]) => {
+              if (myOnlineSlot) {
+                onlineManager.updateLocalPlayer({ deck: next });
+              } else {
+                setDeck(next);
+              }
+            };
+            const addOnlineCard = (cid: string) => {
+              const c = getCard(cid);
+              if (!c || oDeck.length >= DECK_SIZE) return;
+              if (c.rarity === 'common' && oCommon >= COMMON_QUOTA) return;
+              if (c.rarity === 'rare' && oRare >= RARE_QUOTA) return;
+              if ((oDeckCounts[cid] || 0) >= 2) return;
+              sfx.playClick();
+              setOnlineDeck([...oDeck, cid]);
+              setSaveNotice('');
+            };
+            const removeOnlineCardAt = (idx: number) => {
+              sfx.playClick();
+              const next = oDeck.slice();
+              next.splice(idx, 1);
+              setOnlineDeck(next);
+              setSaveNotice('');
+            };
+            const oValid = oDeck.length === DECK_SIZE && oCommon === COMMON_QUOTA && oRare === RARE_QUOTA;
+            const handleSaveOnlinePreset = () => {
+              if (!oValid) return;
+              const updated = saveUserPreset(user.userId, oDeck, myHero.avatar);
+              if (updated) setUser(updated);
+              setDeck([...oDeck]);
+              if (myOnlineSlot) onlineManager.updateLocalPlayer({ deck: [...oDeck] });
+              sfx.playCoin();
+              setSaveNotice(
+                myOnlineSlot
+                  ? '✅ บันทึก Preset และซิงก์เข้าห้อง Online เรียบร้อยแล้ว!'
+                  : '✅ บันทึก Preset เด็คเริ่มต้นเรียบร้อยแล้ว!'
+              );
+            };
+            const handleResetOnlinePreset = () => {
+              sfx.playClick();
+              setOnlineDeck([]);
+              setSaveNotice('🔄 รีเซ็ตเด็คแล้ว — เลือกการ์ดใหม่ได้ 12 ใบ (Common 10 + Rare 2)');
+            };
+
+            return (
+              <>
+                {/* Compact Step 2 Header Bar — identical style to Local Mode */}
+                <div className="deck-step-header">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      onClick={() => { sfx.playClick(); setSetupStep('lobby'); }}
+                    >
+                      ← {onlineRoom ? bi('กลับไปหน้าห้อง Online', 'Back to Online Room') : bi('กลับไปหน้า Lobby', 'Back to Lobby')}
+                    </button>
+                    <img
+                      src={getHeroPoseSprite(myHero.id, 'idle')}
+                      alt={myHero.name}
+                      style={{ width: 46, height: 46, objectFit: 'contain', filter: `drop-shadow(0 0 8px ${myHero.color})` }}
+                    />
+                    <div>
+                      <div style={{ fontWeight: 800, color: myHero.color, fontSize: 14.5 }}>
+                        {oPlayerName} — {myHero.name} ({bi(myHero.thaiTitle, myHero.title)})
+                      </div>
+                      <div style={{ fontSize: 11.5, color: '#94a3b8' }}>
+                        {onlineRoom
+                          ? `🌐 ห้อง ${onlineRoom.roomCode} (${onlineRoom.players.length}/4 คน)`
+                          : '🌐 โหมด Online ข้ามเครื่อง'} ·{' '}
+                        <span style={{ color: '#4ade80' }}>▲{myHero.favoredArch}+20%</span>{' '}
+                        <span style={{ color: '#f87171' }}>▼{myHero.weakArch}-20%</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-roll"
+                      disabled={!oValid}
+                      onClick={() => {
+                        if (oValid) {
+                          const updated = saveUserPreset(user.userId, oDeck, myHero.avatar);
+                          if (updated) setUser(updated);
+                          setDeck([...oDeck]);
+                        }
+                        sfx.playClick();
+                        setSetupStep('lobby');
+                      }}
+                    >
+                      ✅ {bi(`ยืนยันเด็ค & กลับห้อง (${oDeck.length}/${DECK_SIZE} · C${oCommon}/10 R${oRare}/2)`, `Confirm Deck & Return (${oDeck.length}/${DECK_SIZE})`)}
+                    </button>
+                  </div>
+                </div>
+
+                {/* 1-Preset Starter Deck Builder — identical layout to Local Mode */}
+                <div className="binder-grid" style={{ marginTop: 12 }}>
+                  {/* Left: Current Preset */}
+                  <div className="binder-page">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                      <strong style={{ color: 'var(--gold-light)' }}>🃏 Preset {oPlayerName} ({oDeck.length}/{DECK_SIZE} ใบ)</strong>
+                      <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>ซ้ำได้สูงสุด 2 ใบ</span>
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-dim)', marginBottom: 6 }}>
+                      <strong style={{ color: oCommon === COMMON_QUOTA ? '#86efac' : '#cbd5e1' }}>⚪ Common: {oCommon}/{COMMON_QUOTA}</strong>
+                      {' · '}
+                      <strong style={{ color: oRare === RARE_QUOTA ? '#38bdf8' : '#93c5fd' }}>🔵 Rare: {oRare}/{RARE_QUOTA}</strong>
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-dim)', marginBottom: 10 }}>
+                      ⚔️ PHY: {oArchCounts.PHY} | ✨ MAG: {oArchCounts.MAG} | ⚙️ CMB: {oArchCounts.CMB} | 🛡️ UNI: {oArchCounts.UNI}
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 10 }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-roll"
+                        style={{ fontSize: 11, padding: '3px 8px' }}
+                        onClick={() => {
+                          sfx.playClick();
+                          setOnlineDeck([...myHero.starterDeck]);
+                          setSaveNotice(`✨ โหลดเด็คประจำตัว ${myHero.name} ครบ 12 ใบแล้ว!`);
+                        }}
+                      >
+                        ✨ เด็คประจำตัว {myHero.name}
+                      </button>
+                      {QUICK_TEMPLATES.map((tpl) => (
+                        <button
+                          key={tpl.label}
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          style={{ fontSize: 11, padding: '3px 7px' }}
+                          onClick={() => {
+                            sfx.playClick();
+                            setOnlineDeck([...tpl.cards]);
+                            setSaveNotice('');
+                          }}
+                        >
+                          {tpl.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div style={{ minHeight: 245 }}>
+                      {oDeck.length === 0 ? (
+                        <div className="vault-slot-empty" style={{ marginTop: 18 }}>
+                          เด็คว่างอยู่ — กดเลือกการ์ดพื้นฐานฝั่งขวาให้ครบ {DECK_SIZE} ใบ หรือเลือกเทมเพลตด้านบน
+                        </div>
+                      ) : (
+                        oDeck.map((cid, idx) => {
+                          const c = getCard(cid);
+                          return (
+                            <div key={`${cid}-${idx}`} className="deck-row">
+                              <span>
+                                <strong style={{ color: RARITIES[c.rarity].color }}>[{c.ap}AP]</strong> {c.name}
+                              </span>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-danger"
+                                style={{ padding: '1px 8px' }}
+                                onClick={() => removeOnlineCardAt(idx)}
+                              >
+                                -
+                              </button>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    {saveNotice && <div style={{ fontSize: 12, color: '#86efac', margin: '8px 0' }}>{saveNotice}</div>}
+
+                    <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                      <button type="button" className="btn btn-sm btn-success" style={{ flex: 1 }} disabled={!oValid} onClick={handleSaveOnlinePreset}>
+                        {bi('💾 บันทึก Preset', '💾 Save Preset')}
+                      </button>
+                      <button type="button" className="btn btn-sm btn-danger" onClick={handleResetOnlinePreset}>
+                        {bi('🔄 Reset จัดใหม่', '🔄 Reset Deck')}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Right: Common & Rare Cards Pool (10 Common + 2 Rare) */}
+                  <div className="binder-page" style={{ maxHeight: 'calc(100vh - 255px)', overflowY: 'auto' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 6 }}>
+                      <strong style={{ color: 'var(--gold-light)' }}>
+                        {bi(`📚 คลังการ์ดจัด Preset (${STARTER_POOL_CARDS.length} ใบ · Common 10 + Rare 2)`, `📚 Starter Card Pool (${STARTER_POOL_CARDS.length} cards · 10 Common + 2 Rare)`)}
+                      </strong>
+                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                        {(['ALL', 'common', 'rare'] as const).map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            className={`btn btn-sm ${rarityFilter === r ? 'btn-roll' : 'btn-ghost'}`}
+                            onClick={() => setRarityFilter(r)}
+                          >
+                            {r === 'ALL' ? bi('ทั้งหมด', 'All') : r === 'common' ? '⚪ Common' : '🔵 Rare'}
+                          </button>
+                        ))}
+                        {['ALL', 'PHY', 'MAG', 'CMB', 'UNI'].map((f) => (
+                          <button key={f} type="button" className={`btn btn-sm ${filter === f ? 'btn-roll' : 'btn-ghost'}`} onClick={() => setFilter(f)}>
+                            {f}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="card-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))' }}>
+                      {oPool.map((c) => {
+                        const inDeck = oDeckCounts[c.id] || 0;
+                        const quotaFull =
+                          (c.rarity === 'common' && oCommon >= COMMON_QUOTA) ||
+                          (c.rarity === 'rare' && oRare >= RARE_QUOTA);
+                        const canAdd = inDeck < 2 && oDeck.length < DECK_SIZE && !quotaFull;
+                        return (
+                          <CardVisual
+                            key={c.id}
+                            card={c}
+                            compact
+                            playable={canAdd}
+                            disabled={!canAdd}
+                            affinity={getHeroCardAffinity(myHero.avatar, c).status}
+                            footerLeft={<span>{bi(`ในเด็ค ${inDeck}/2`, `In Deck ${inDeck}/2`)}</span>}
+                            footerRight={
+                              <button
+                                type="button"
+                                className={`btn btn-sm ${canAdd ? 'btn-success' : 'btn-ghost'}`}
+                                disabled={!canAdd}
+                                onClick={() => addOnlineCard(c.id)}
+                              >
+                                {bi('+ ใส่', '+ Add')}
+                              </button>
+                            }
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </>
+            );
+          }
 
           if (!onlineRoom) {
             return (
@@ -1031,31 +1321,45 @@ export const TitleScreen: React.FC<Props> = ({ onStartNew, onContinue, onStartOn
                   {onlineRoom.fillWithAi ? ' · 🤖 เติม AI ให้ครบ 4 คน' : ''}
                 </div>
 
-                {isHost ? (
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
                   <button
                     type="button"
-                    className="btn btn-roll"
-                    style={{ padding: '12px 28px', fontSize: 16 }}
-                    disabled={!canHostStart}
-                    onClick={handleStartOnlineMatch}
-                  >
-                    {!allGuestsReady
-                      ? '⏳ รอเพื่อนทุกคนกดพร้อม...'
-                      : `⚔️ เริ่มเกม Online (${onlineRoom.fillWithAi ? 4 : onlineRoom.players.length} ผู้เล่น)!`}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className={`btn ${myOnlineSlot?.ready ? 'btn-ghost' : 'btn-roll'}`}
-                    style={{ padding: '12px 28px', fontSize: 16 }}
+                    className="btn btn-binder"
+                    style={{ padding: '12px 20px', fontSize: 14.5 }}
                     onClick={() => {
                       sfx.playClick();
-                      onlineManager.updateLocalPlayer({ ready: !myOnlineSlot?.ready });
+                      setSetupStep('deck');
                     }}
                   >
-                    {myOnlineSlot?.ready ? '⏳ ยกเลิกสถานะพร้อม' : '✅ พร้อมแล้ว (Ready!)'}
+                    🃏 จัดเด็ค Preset ({myOnlineSlot?.deck.length ?? 12}/12)
                   </button>
-                )}
+
+                  {isHost ? (
+                    <button
+                      type="button"
+                      className="btn btn-roll"
+                      style={{ padding: '12px 28px', fontSize: 16 }}
+                      disabled={!canHostStart}
+                      onClick={handleStartOnlineMatch}
+                    >
+                      {!allGuestsReady
+                        ? '⏳ รอเพื่อนทุกคนกดพร้อม...'
+                        : `⚔️ เริ่มเกม Online (${onlineRoom.fillWithAi ? 4 : onlineRoom.players.length} ผู้เล่น)!`}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`btn ${myOnlineSlot?.ready ? 'btn-ghost' : 'btn-roll'}`}
+                      style={{ padding: '12px 28px', fontSize: 16 }}
+                      onClick={() => {
+                        sfx.playClick();
+                        onlineManager.updateLocalPlayer({ ready: !myOnlineSlot?.ready });
+                      }}
+                    >
+                      {myOnlineSlot?.ready ? '⏳ ยกเลิกสถานะพร้อม' : '✅ พร้อมแล้ว (Ready!)'}
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           );

@@ -21,6 +21,7 @@ import { JnzLogo } from './JnzLogo';
 
 interface Props {
   battle: BattleState;
+  onlineLocalPlayerId?: string;
   onUpdate: () => void;
   onConclude: () => void;
 }
@@ -45,7 +46,7 @@ function StatusRow({ status }: { status: FighterStatus }) {
   );
 }
 
-export const BattleModal: React.FC<Props> = ({ battle, onUpdate, onConclude }) => {
+export const BattleModal: React.FC<Props> = ({ battle, onlineLocalPlayerId, onUpdate, onConclude }) => {
   const [vfxBurst, setVfxBurst] = useState<VfxBurst | null>(null);
   const [shakeClass, setShakeClass] = useState<string>('');
   const [enemyRecoil, setEnemyRecoil] = useState<'' | 'light' | 'heavy'>('');
@@ -61,6 +62,7 @@ export const BattleModal: React.FC<Props> = ({ battle, onUpdate, onConclude }) =
   const [enemyRevealedCard, setEnemyRevealedCard] = useState<{ card: CardDef; badge: string; seq: number } | null>(null);
   const [pendingEnemyAttack, setPendingEnemyAttack] = useState<{ handIdx: number; card: CardDef; stepsGuard: number } | null>(null);
   const [hotseatHandoffTo, setHotseatHandoffTo] = useState<'player' | 'enemy' | null>(null);
+  const [confirmSurrender, setConfirmSurrender] = useState(false);
   const [pendingHotseatReact, setPendingHotseatReact] = useState<{
     attackerSide: 'player' | 'enemy';
     defenderSide: 'player' | 'enemy';
@@ -93,8 +95,19 @@ export const BattleModal: React.FC<Props> = ({ battle, onUpdate, onConclude }) =
   };
 
   const isHotseat = Boolean(battle.isHotseatPvp);
-  const actorSide: 'player' | 'enemy' = isHotseat ? battle.activeSide : 'player';
+  const isOnlinePvp = Boolean(
+    onlineLocalPlayerId &&
+      isHotseat &&
+      (battle.player.id === onlineLocalPlayerId || battle.enemyPlayerId === onlineLocalPlayerId)
+  );
+  const myOnlineSide: 'player' | 'enemy' | null = isOnlinePvp
+    ? battle.player.id === onlineLocalPlayerId
+      ? 'player'
+      : 'enemy'
+    : null;
+  const actorSide: 'player' | 'enemy' = isOnlinePvp && myOnlineSide ? myOnlineSide : isHotseat ? battle.activeSide : 'player';
   const oppSide: 'player' | 'enemy' = actorSide === 'player' ? 'enemy' : 'player';
+  const isMyTurn = isOnlinePvp ? battle.activeSide === myOnlineSide : !isHotseat ? battle.activeSide === 'player' : true;
   const p = battle[actorSide];
   const e = battle[oppSide];
   const eHpPct = Math.round((e.hp / e.maxHp) * 100);
@@ -358,9 +371,33 @@ export const BattleModal: React.FC<Props> = ({ battle, onUpdate, onConclude }) =
     onUpdate();
     if (!isHotseat) {
       triggerEnemyTurnIfNeeded();
-    } else if (!battle.finished && battle.activeSide !== side) {
+    } else if (!isOnlinePvp && !battle.finished && battle.activeSide !== side) {
       setHotseatHandoffTo(battle.activeSide);
     }
+  };
+
+  const handleOnlineReactionChoice = (reactHandIdx: number | null) => {
+    const pending = battle.pendingOnlineReaction;
+    if (!pending) return;
+    battle.pendingOnlineReaction = null;
+    const atkCard = getCard(pending.cardId);
+
+    if (reactHandIdx !== null && atkCard) {
+      const outcome = applyHandReaction(battle, pending.defenderSide, reactHandIdx, atkCard);
+      if (outcome) {
+        playCardSfx(outcome.card, 1);
+        fireJuice(outcome.card, pending.defenderSide);
+        setEnemyStatusBanner(
+          `⚡ ${battle[pending.defenderSide].name} ตอบโต้ [${atkCard.name}] ด้วย [${outcome.card.name}]!`
+        );
+        if (battle.finished) {
+          sfx.playFanfare();
+          onUpdate();
+          return;
+        }
+      }
+    }
+    commitPlayedCard(pending.attackerSide, pending.handIdx);
   };
 
   const handleHotseatReactionChoice = (reactHandIdx: number | null) => {
@@ -389,9 +426,29 @@ export const BattleModal: React.FC<Props> = ({ battle, onUpdate, onConclude }) =
   };
 
   const handlePlayCard = (idx: number) => {
-    if (pendingEnemyAttack || pendingHotseatReact || hotseatHandoffTo || playerCastLock) return;
+    if (pendingEnemyAttack || pendingHotseatReact || hotseatHandoffTo || playerCastLock || battle.pendingOnlineReaction) return;
+    if (isOnlinePvp && !isMyTurn) return;
     const item = battle[actorSide].hand[idx];
     const previewCard = item ? getCard(item.id) : null;
+
+    if (isOnlinePvp) {
+      if (previewCard && isAttackCard(previewCard) && !previewCard.uncounterable) {
+        const oppReacts = getReactiveHandIndices(battle, oppSide);
+        if (oppReacts.length > 0) {
+          sfx.playAlert();
+          battle.pendingOnlineReaction = {
+            attackerSide: actorSide,
+            defenderSide: oppSide,
+            handIdx: idx,
+            cardId: previewCard.id,
+          };
+          onUpdate();
+          return;
+        }
+      }
+      commitPlayedCard(actorSide, idx);
+      return;
+    }
 
     if (isHotseat) {
       if (previewCard && isAttackCard(previewCard) && !previewCard.uncounterable) {
@@ -437,11 +494,32 @@ export const BattleModal: React.FC<Props> = ({ battle, onUpdate, onConclude }) =
   };
 
   const handleEndTurn = () => {
-    if (hotseatHandoffTo || pendingHotseatReact) return;
+    if (hotseatHandoffTo || pendingHotseatReact || battle.pendingOnlineReaction) return;
+    if (isOnlinePvp && !isMyTurn) return;
+    setConfirmSurrender(false);
     sfx.playClick();
     endBattleTurn(battle);
     onUpdate();
-    triggerEnemyTurnIfNeeded();
+    if (!isOnlinePvp) triggerEnemyTurnIfNeeded();
+  };
+
+  const handleSurrender = () => {
+    if (battle.finished) return;
+    timersRef.current.forEach((id) => window.clearTimeout(id));
+    timersRef.current = [];
+    aiLoopRunning.current = false;
+    setPendingEnemyAttack(null);
+    setPendingHotseatReact(null);
+    setHotseatHandoffTo(null);
+    setConfirmSurrender(false);
+    battle.pendingOnlineReaction = undefined;
+    const loserSide = actorSide;
+    battle[loserSide].hp = 0;
+    battle.finished = true;
+    battle.winner = loserSide === 'player' ? 'enemy' : 'player';
+    battle.logs.push(`🏳️ ${battle[loserSide].name} ยกธงขาวยอมแพ้!`);
+    sfx.playAlert();
+    onUpdate();
   };
 
   const enemyPopups = battle.popups.filter((x) => x.side === oppSide).slice(-3);
@@ -457,7 +535,7 @@ export const BattleModal: React.FC<Props> = ({ battle, onUpdate, onConclude }) =
           {/* Header */}
           <div className="modal-header" style={{ marginBottom: 0, position: 'relative', zIndex: 3 }}>
             <div className="modal-title">
-              ⚔️ {isHotseat ? `HOTSEAT PvP DUEL (${p.name} กำลังเล่น)` : battle.mode === 'boss' ? 'WORLD BOSS RAID' : battle.mode === 'pvp' ? 'PvP CARD DUEL' : 'ARCANE CARD ARENA'} — Turn {battle.turn}
+              ⚔️ {isOnlinePvp ? `🌐 ONLINE PvP DUEL (${battle[battle.activeSide].name} กำลังเล่น)` : isHotseat ? `HOTSEAT PvP DUEL (${p.name} กำลังเล่น)` : battle.mode === 'boss' ? 'WORLD BOSS RAID' : battle.mode === 'pvp' ? 'PvP CARD DUEL' : 'ARCANE CARD ARENA'} — Turn {battle.turn}
               {battle.maxTurns < 99 ? `/${battle.maxTurns}` : ''}
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
@@ -808,11 +886,62 @@ export const BattleModal: React.FC<Props> = ({ battle, onUpdate, onConclude }) =
                   ? '🏆 ชัยชนะเป็นของคุณ!'
                   : '💀 พ่ายแพ้ในการต่อสู้'}
               </h3>
-              <button className="btn btn-roll" onClick={onConclude}>
-                {battle.winner === 'pve_pause' || battle.winner === 'pvp_timeout' ? '⏳ จบรอบ & ส่งเทิร์นถัดไป' : 'ดำเนินการต่อ'}
-              </button>
+              {isOnlinePvp && myOnlineSide === 'enemy' ? (
+                <div className="pill" style={{ borderColor: '#38bdf8', color: '#7dd3fc', display: 'inline-block', padding: '8px 16px' }}>
+                  ⏳ กำลังรอ {battle.player.name} กดดำเนินการต่อ...
+                </div>
+              ) : (
+                <button className="btn btn-roll" onClick={onConclude}>
+                  {battle.winner === 'pve_pause' || battle.winner === 'pvp_timeout' ? '⏳ จบรอบ & ส่งเทิร์นถัดไป' : 'ดำเนินการต่อ'}
+                </button>
+              )}
             </div>
-          ) : hotseatHandoffTo ? (
+          ) : isOnlinePvp && battle.pendingOnlineReaction ? (() => {
+            const pend = battle.pendingOnlineReaction!;
+            const atkFighter = battle[pend.attackerSide];
+            const defFighter = battle[pend.defenderSide];
+            const atkCard = getCard(pend.cardId);
+            const iAmDefender = pend.defenderSide === myOnlineSide;
+            const reactIndices = getReactiveHandIndices(battle, pend.defenderSide);
+            return (
+              <div
+                style={{
+                  textAlign: 'center',
+                  padding: '16px 14px',
+                  borderRadius: 16,
+                  background: 'rgba(30, 14, 18, 0.95)',
+                  border: '2px solid rgba(251, 191, 36, 0.85)',
+                  position: 'relative',
+                  zIndex: 5,
+                }}
+              >
+                <div style={{ fontSize: 13.5, fontWeight: 800, color: '#fde047', marginBottom: 8 }}>
+                  ⚡ จังหวะตอบโต้ 0 AP — {atkFighter.name} กำลังโจมตีด้วย [{atkCard.name}]!
+                </div>
+                {iAmDefender ? (
+                  <>
+                    <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+                      {reactIndices.map((rIdx) => {
+                        const rc = getCard(defFighter.hand[rIdx].id);
+                        return (
+                          <div key={`or-${rIdx}`} style={{ width: 150, cursor: 'pointer' }} onClick={() => handleOnlineReactionChoice(rIdx)}>
+                            <CardVisual card={rc} effectiveAp={0} playable compact />
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <button className="btn btn-ghost btn-sm" onClick={() => handleOnlineReactionChoice(null)}>
+                      ⏭️ ไม่ใช้การ์ดตอบโต้ (รับการโจมตี)
+                    </button>
+                  </>
+                ) : (
+                  <p style={{ fontSize: 14, color: '#cbd5e1', margin: '6px 0' }}>
+                    ⏳ กำลังรอ <strong style={{ color: '#7dd3fc' }}>{defFighter.name}</strong> เลือกใช้การ์ดตอบโต้ 0 AP บนเครื่องของเขา...
+                  </p>
+                )}
+              </div>
+            );
+          })() : hotseatHandoffTo ? (
             <div
               style={{
                 textAlign: 'center',
@@ -902,7 +1031,7 @@ export const BattleModal: React.FC<Props> = ({ battle, onUpdate, onConclude }) =
                 {p.hand.map((item, idx) => {
                   const c = getCard(item.id);
                   const cost = getEffectiveAp(battle, actorSide, idx);
-                  const playable = canPlayBattleCard(battle, actorSide, idx);
+                  const playable = isMyTurn && canPlayBattleCard(battle, actorSide, idx);
                   const prev = getCardPreview(battle, actorSide, idx);
                   const mid = (p.hand.length - 1) / 2;
                   const offset = idx - mid;
@@ -929,9 +1058,38 @@ export const BattleModal: React.FC<Props> = ({ battle, onUpdate, onConclude }) =
                   );
                 })}
               </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
-                <button className="btn btn-roll" disabled={battle.activeSide !== actorSide} onClick={handleEndTurn}>
-                  ⚔️ END TURN ({isHotseat ? `จบเทิร์น ${p.name}` : 'จบเทิร์น'})
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6, gap: 10, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  {confirmSurrender ? (
+                    <>
+                      <button type="button" className="btn btn-sm btn-danger" onClick={handleSurrender}>
+                        ⚠️ ยืนยันยอมแพ้ ({p.name})
+                      </button>
+                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => setConfirmSurrender(false)}>
+                        ✕ ยกเลิก
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger"
+                      style={{ opacity: 0.9 }}
+                      onClick={() => {
+                        sfx.playClick();
+                        setConfirmSurrender(true);
+                      }}
+                    >
+                      🏳️ ยอมแพ้
+                    </button>
+                  )}
+                  {isOnlinePvp && !isMyTurn && (
+                    <span className="pill" style={{ borderColor: '#38bdf8', color: '#7dd3fc', fontSize: 13, fontWeight: 700 }}>
+                      🌐 กำลังรอเทิร์นของ {battle[battle.activeSide].name}...
+                    </span>
+                  )}
+                </div>
+                <button className="btn btn-roll" disabled={!isMyTurn || battle.activeSide !== actorSide} onClick={handleEndTurn}>
+                  ⚔️ END TURN ({isOnlinePvp ? `จบเทิร์น ${p.name}` : isHotseat ? `จบเทิร์น ${p.name}` : 'จบเทิร์น'})
                 </button>
               </div>
             </div>

@@ -12,6 +12,7 @@ interface Props {
   viewingZoneId: string;
   reachablePaths?: Record<string, ReachablePathInfo>;
   showReachableGuide?: boolean;
+  localPlayerId?: string;
   onChangeViewMode: (mode: 'zone' | 'world') => void;
   onSelectZone: (zoneId: string) => void;
   onWorldZoneClick?: (zoneId: string) => void;
@@ -25,6 +26,7 @@ export const BoardMap: React.FC<Props> = ({
   viewingZoneId,
   reachablePaths = {},
   showReachableGuide = true,
+  localPlayerId,
   onChangeViewMode,
   onSelectZone,
   onWorldZoneClick,
@@ -44,7 +46,9 @@ export const BoardMap: React.FC<Props> = ({
   const [isPanning, setIsPanning] = useState(false);
 
   const cur = getCurrentPlayer(state);
-  const human = state.players[0];
+  const human =
+    (localPlayerId ? state.players.find((p) => p.id === localPlayerId) : undefined) ??
+    (cur.isHuman ? cur : (state.players.find((p) => p.isHuman) ?? state.players[0]));
   const humanZoneId = NODE_MAP[human.nodeId]?.zoneId ?? 'z_dawn';
   const activeZone = ZONE_MAP[viewingZoneId] ?? ZONES[0];
 
@@ -203,6 +207,70 @@ export const BoardMap: React.FC<Props> = ({
     setTimeout(() => { panRef.current.dragged = false; }, 30);
   };
 
+  // Touch pan & 2-finger pinch-to-zoom for iPad / iPhone / Android tablets & phones
+  const touchPinchRef = useRef<{ dist: number; w: number; cx: number; cy: number } | null>(null);
+  const getTouchDistance = (t1: React.Touch, t2: React.Touch) =>
+    Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+  const handleTouchStart: React.TouchEventHandler<SVGSVGElement> = (e) => {
+    if (viewMode !== 'zone') return;
+    stopCamAnim();
+    if (e.touches.length === 1) {
+      touchPinchRef.current = null;
+      const t = e.touches[0];
+      panRef.current = { active: true, dragged: false, cx: t.clientX, cy: t.clientY, camX: camRef.current.x, camY: camRef.current.y };
+      setIsPanning(true);
+    } else if (e.touches.length >= 2) {
+      panRef.current.active = false;
+      const d = getTouchDistance(e.touches[0], e.touches[1]);
+      touchPinchRef.current = {
+        dist: Math.max(1, d),
+        w: camRef.current.w,
+        cx: camRef.current.x + camRef.current.w / 2,
+        cy: camRef.current.y + camRef.current.h / 2,
+      };
+    }
+  };
+
+  const handleTouchMove: React.TouchEventHandler<SVGSVGElement> = (e) => {
+    if (viewMode !== 'zone' || !svgRef.current) return;
+    if (e.touches.length >= 2 && touchPinchRef.current) {
+      e.preventDefault();
+      const d = getTouchDistance(e.touches[0], e.touches[1]);
+      const factor = touchPinchRef.current.dist / Math.max(1, d);
+      const nw = Math.max(760, Math.min(ZONE_W, touchPinchRef.current.w * factor));
+      const nh = nw * (ZONE_H / ZONE_W);
+      setCamImmediate({
+        x: touchPinchRef.current.cx - nw / 2,
+        y: touchPinchRef.current.cy - nh / 2,
+        w: nw,
+        h: nh,
+      });
+      panRef.current.dragged = true;
+      return;
+    }
+    if (e.touches.length === 1 && panRef.current.active) {
+      const t = e.touches[0];
+      const dx = t.clientX - panRef.current.cx;
+      const dy = t.clientY - panRef.current.cy;
+      if (Math.abs(dx) > 6 || Math.abs(dy) > 6) panRef.current.dragged = true;
+      const rect = svgRef.current.getBoundingClientRect();
+      const scaleX = camRef.current.w / Math.max(1, rect.width);
+      const scaleY = camRef.current.h / Math.max(1, rect.height);
+      setCamImmediate({
+        x: panRef.current.camX - dx * scaleX,
+        y: panRef.current.camY - dy * scaleY,
+        w: camRef.current.w,
+        h: camRef.current.h,
+      });
+    }
+  };
+
+  const handleTouchEnd: React.TouchEventHandler<SVGSVGElement> = () => {
+    touchPinchRef.current = null;
+    endPan();
+  };
+
   // ==================== WORLD MAP VIEW (2600 x 1462) ====================
   if (viewMode === 'world') {
     const playersByZone: Record<string, PlayerState[]> = {};
@@ -345,30 +413,92 @@ export const BoardMap: React.FC<Props> = ({
                   </g>
                 )}
 
-                {list.map((p, idx) => {
-                  const px = z.wx - ((list.length - 1) * 52) / 2 + idx * 52;
-                  const py = z.wy - 96;
-                  const glowColor = getHeroByAvatarOrId(p.avatar).color;
-                  return (
-                    <g
-                      key={p.id}
-                      className="clickable-token"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onPlayerClick(p.id);
-                      }}
-                    >
-                      <image
-                        href={getHeroPoseSprite(p.avatar, p.id === cur.id && state.stepsLeft > 0 ? 'walk' : 'idle')}
-                        x={px - 48}
-                        y={py - 48}
-                        width="96"
-                        height="96"
-                        style={{ filter: `drop-shadow(0 0 10px ${glowColor}) drop-shadow(0 3px 6px rgba(0,0,0,0.9))` }}
-                      />
-                    </g>
-                  );
-                })}
+                {(() => {
+                  // Merge PvP pairs fighting each other in the same zone into ONE brawl cloud
+                  const hiddenWorldIds = new Set<string>();
+                  const pvpWorldPartner = new Map<string, PlayerState>();
+                  const ab = state.activeBattle && !state.activeBattle.winner ? state.activeBattle : null;
+                  list.forEach((p) => {
+                    if (hiddenWorldIds.has(p.id) || pvpWorldPartner.has(p.id)) return;
+                    let oppId: string | null = null;
+                    if (ab && ab.mode === 'pvp') {
+                      if (ab.player.id === p.id && ab.enemyPlayerId) oppId = ab.enemyPlayerId;
+                      else if (ab.enemyPlayerId === p.id) oppId = ab.player.id;
+                    }
+                    if (!oppId && p.engagedPvp) oppId = p.engagedPvp.opponentId;
+                    if (oppId) {
+                      const opp = list.find((x) => x.id === oppId && x.nodeId === p.nodeId);
+                      if (opp && !hiddenWorldIds.has(opp.id)) {
+                        const primary = opp.id === cur.id ? opp : p;
+                        const secondary = primary.id === p.id ? opp : p;
+                        pvpWorldPartner.set(primary.id, secondary);
+                        hiddenWorldIds.add(secondary.id);
+                      }
+                    }
+                  });
+                  const visibleList = list.filter((p) => !hiddenWorldIds.has(p.id));
+                  return visibleList.map((p, idx) => {
+                    const px = z.wx - ((visibleList.length - 1) * 52) / 2 + idx * 52;
+                    const py = z.wy - 96;
+                    const glowColor = getHeroByAvatarOrId(p.avatar).color;
+                    const partner = pvpWorldPartner.get(p.id);
+                    const inBrawl = Boolean(
+                      partner ||
+                        p.engagedBattle ||
+                        p.engagedPvp ||
+                        (ab && (ab.player.id === p.id || ab.enemyPlayerId === p.id))
+                    );
+                    return (
+                      <g
+                        key={p.id}
+                        className="clickable-token"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onPlayerClick(p.id);
+                        }}
+                      >
+                        {inBrawl ? (
+                          <g className="brawl-cloud-shake">
+                            <image
+                              href="/assets/map_nodes/combat_brawl_1.png"
+                              x={px - (partner ? 62 : 56)}
+                              y={py - (partner ? 62 : 56)}
+                              width={partner ? 124 : 112}
+                              height={partner ? 124 : 112}
+                              className="brawl-frame-1"
+                              style={{ filter: `drop-shadow(0 0 10px ${glowColor}) drop-shadow(0 4px 8px rgba(0,0,0,0.9))` }}
+                            />
+                            <image
+                              href="/assets/map_nodes/combat_brawl_2.png"
+                              x={px - (partner ? 62 : 56)}
+                              y={py - (partner ? 62 : 56)}
+                              width={partner ? 124 : 112}
+                              height={partner ? 124 : 112}
+                              className="brawl-frame-2"
+                              style={{ filter: `drop-shadow(0 0 10px #f97316) drop-shadow(0 4px 8px rgba(0,0,0,0.9))` }}
+                            />
+                          </g>
+                        ) : (
+                          <image
+                            href={getHeroPoseSprite(
+                              p.avatar,
+                              (p.defeatedCooldown ?? 0) > 0
+                                ? 'defeated'
+                                : p.id === cur.id && state.stepsLeft > 0
+                                ? 'walk'
+                                : 'idle'
+                            )}
+                            x={px - 48}
+                            y={py - 48}
+                            width="96"
+                            height="96"
+                            style={{ filter: `drop-shadow(0 0 10px ${glowColor}) drop-shadow(0 3px 6px rgba(0,0,0,0.9))` }}
+                          />
+                        )}
+                      </g>
+                    );
+                  });
+                })()}
               </g>
             );
           })}
@@ -443,6 +573,11 @@ export const BoardMap: React.FC<Props> = ({
         onMouseMove={handleMouseMove}
         onMouseUp={endPan}
         onMouseLeave={endPan}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
+        style={{ touchAction: 'none' }}
       >
         <rect x="-120" y="-120" width={ZONE_W + 240} height={ZONE_H + 240} fill="#081426" />
         <g key={activeZone.id} className="zone-scene-fade">
@@ -810,15 +945,41 @@ export const BoardMap: React.FC<Props> = ({
           );
         })}
 
-        {/* Smoothly Gliding Player Tokens (keyed consistently by p.id so CSS transform glides tile-to-tile!) */}
-        {state.players
-          .filter((p) => zoneNodeIds.has(p.nodeId))
-          .slice()
-          .sort((a, b) => (a.isHuman ? 1 : b.isHuman ? -1 : a.id === cur.id ? 1 : b.id === cur.id ? -1 : 0))
-          .map((p) => {
+        {/* Smoothly Gliding Player Tokens (merge PvP fighters on the same node into ONE shared brawl cloud!) */}
+        {(() => {
+          const zonePlayers = state.players.filter((p) => zoneNodeIds.has(p.nodeId));
+          const hiddenPvpSecondaryIds = new Set<string>();
+          const pvpPartnerById = new Map<string, PlayerState>();
+          const liveAb = state.activeBattle && !state.activeBattle.winner ? state.activeBattle : null;
+
+          zonePlayers.forEach((p) => {
+            if (hiddenPvpSecondaryIds.has(p.id) || pvpPartnerById.has(p.id)) return;
+            let oppId: string | null = null;
+            if (liveAb && liveAb.mode === 'pvp') {
+              if (liveAb.player.id === p.id && liveAb.enemyPlayerId) oppId = liveAb.enemyPlayerId;
+              else if (liveAb.enemyPlayerId === p.id) oppId = liveAb.player.id;
+            }
+            if (!oppId && p.engagedPvp) oppId = p.engagedPvp.opponentId;
+            if (oppId) {
+              const opp = zonePlayers.find((x) => x.id === oppId && x.nodeId === p.nodeId);
+              if (opp && !hiddenPvpSecondaryIds.has(opp.id)) {
+                const primary = opp.id === cur.id ? opp : p;
+                const secondary = primary.id === p.id ? opp : p;
+                pvpPartnerById.set(primary.id, secondary);
+                hiddenPvpSecondaryIds.add(secondary.id);
+              }
+            }
+          });
+
+          return zonePlayers
+            .filter((p) => !hiddenPvpSecondaryIds.has(p.id))
+            .slice()
+            .sort((a, b) => (a.isHuman ? 1 : b.isHuman ? -1 : a.id === cur.id ? 1 : b.id === cur.id ? -1 : 0))
+            .map((p) => {
             const node = NODE_MAP[p.nodeId];
             if (!node) return null;
             const ordered = (byNode[p.nodeId] ?? [p])
+              .filter((x) => !hiddenPvpSecondaryIds.has(x.id))
               .slice()
               .sort((a, b) => (a.isHuman ? 1 : 0) - (b.isHuman ? 1 : 0));
             const idx = Math.max(0, ordered.findIndex((x) => x.id === p.id));
@@ -845,10 +1006,17 @@ export const BoardMap: React.FC<Props> = ({
             const slot = slots[idx] ?? { dx: (idx - 1) * 46, dy: 0 };
             const tx = node.x + slot.dx;
             const ty = node.y + slot.dy - (node.kind === 'city' ? 42 : 36);
-            const isActiveTurn = p.id === cur.id;
-            const imgSize = isActiveTurn ? 128 : 84;
+            const partner = pvpPartnerById.get(p.id);
+            const isActiveTurn = p.id === cur.id || partner?.id === cur.id;
+            const imgSize = partner ? 132 : isActiveTurn ? 128 : 84;
             const glowColor = getHeroByAvatarOrId(p.avatar).color;
             const isHumanStepping = cur.isHuman && state.phase === 'STEP_MOVE';
+            const inBrawl = Boolean(
+              partner ||
+                p.engagedBattle ||
+                p.engagedPvp ||
+                (liveAb && (liveAb.player.id === p.id || liveAb.enemyPlayerId === p.id))
+            );
 
             return (
               <g
@@ -870,13 +1038,13 @@ export const BoardMap: React.FC<Props> = ({
                   onPlayerClick(p.id);
                 }}
               >
-                {p.engagedBattle ? (
+                {inBrawl ? (
                   <g>
                     <ellipse
                       cx={0}
                       cy={imgSize * 0.42}
-                      rx={44}
-                      ry={15}
+                      rx={partner ? 52 : 44}
+                      ry={partner ? 18 : 15}
                       fill="rgba(239, 68, 68, 0.3)"
                       stroke="#ef4444"
                       strokeWidth="2.8"
@@ -952,15 +1120,17 @@ export const BoardMap: React.FC<Props> = ({
                     />
                   </g>
                 )}
-                {(p.isHuman || isActiveTurn || (p.defeatedCooldown ?? 0) > 0) && (() => {
+                {(partner || p.isHuman || isActiveTurn || (p.defeatedCooldown ?? 0) > 0) && (() => {
                   const displayName = p.isHuman ? p.name : p.name.split(' ')[0];
-                  const pillText =
-                    (p.defeatedCooldown ?? 0) > 0
-                      ? `🏳️ ${displayName} (${p.defeatedCooldown}T)`
-                      : isActiveTurn
-                      ? `▼ ${displayName}`
-                      : displayName;
-                  const pillW = Math.max(62, Math.min(154, pillText.length * 7.6 + 18));
+                  const partnerName = partner ? (partner.isHuman ? partner.name : partner.name.split(' ')[0]) : '';
+                  const pillText = partner
+                    ? `⚔️ ${displayName} vs ${partnerName}`
+                    : (p.defeatedCooldown ?? 0) > 0
+                    ? `🏳️ ${displayName} (${p.defeatedCooldown}T)`
+                    : isActiveTurn
+                    ? `▼ ${displayName}`
+                    : displayName;
+                  const pillW = Math.max(66, Math.min(210, pillText.length * 7.6 + 22));
                   return (
                     <g pointerEvents="none">
                       <rect
@@ -969,16 +1139,16 @@ export const BoardMap: React.FC<Props> = ({
                         width={pillW}
                         height="20"
                         rx="10"
-                        fill={isActiveTurn ? 'rgba(7, 13, 26, 0.96)' : 'rgba(7, 13, 26, 0.85)'}
-                        stroke={glowColor}
-                        strokeWidth={isActiveTurn ? '2' : '1.4'}
+                        fill={partner ? 'rgba(127, 29, 29, 0.96)' : isActiveTurn ? 'rgba(7, 13, 26, 0.96)' : 'rgba(7, 13, 26, 0.85)'}
+                        stroke={partner ? '#ef4444' : glowColor}
+                        strokeWidth={partner || isActiveTurn ? '2' : '1.4'}
                       />
                       <text
                         x={0}
                         y={-imgSize / 2 - 8.5}
                         textAnchor="middle"
-                        fill={isActiveTurn ? '#fef08a' : glowColor}
-                        fontSize={isActiveTurn ? '11.5' : '10.5'}
+                        fill={partner || isActiveTurn ? '#fef08a' : glowColor}
+                        fontSize={partner || isActiveTurn ? '11.5' : '10.5'}
                         fontWeight="800"
                       >
                         {pillText}
@@ -988,7 +1158,8 @@ export const BoardMap: React.FC<Props> = ({
                 })()}
               </g>
             );
-          })}
+          });
+        })()}
         </g>
       </svg>
     </>

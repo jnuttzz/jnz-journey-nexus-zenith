@@ -236,6 +236,7 @@ export interface PlayerState {
   rerolledCityTurn: boolean;
   shopRerollCount?: number;
   engagedBattle?: EngagedMonsterBattle | null;
+  engagedPvp?: { opponentId: string; nodeId: string; roundsElapsed: number } | null;
 }
 
 export interface ActiveServerEvent {
@@ -408,6 +409,12 @@ export interface BattleState {
   enemyDeckIds?: string[];
   interveningOwnerId?: string | null;
   isHotseatPvp?: boolean;
+  pendingOnlineReaction?: {
+    attackerSide: 'player' | 'enemy';
+    defenderSide: 'player' | 'enemy';
+    handIdx: number;
+    cardId: string;
+  } | null;
   rewardGold: number;
   popups: CombatPopup[];
 }
