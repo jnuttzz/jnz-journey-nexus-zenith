@@ -270,7 +270,7 @@ const ZONE_BLUEPRINTS: ZoneBlueprint[] = [
       { id: 'b_obs_frost', toZone: 'z_frost', x: 585, y: 42 },
     ],
     roads: [
-      { from: 'obsidian', to: 'zo_q1', waypoints: [[512, 515], [568, 560]] },
+      { from: 'ch_obsidian', to: 'zo_q1', waypoints: [[512, 515], [568, 560]] },
       { from: 'obsidian', to: 'b_obs_iron', waypoints: [[235, 558], [158, 595]] },
       { from: 'zo_q1', to: 'b_obs_iron', waypoints: [[515, 655], [415, 682], [315, 682], [215, 645]] },
       { from: 'zo_q1', to: 'zo_cf', waypoints: [[685, 555], [732, 495]] },
@@ -540,7 +540,7 @@ const ZONE_CHURCH_CONFIG: Record<string, { id: string; name: string; thaiName: s
   z_frost: { id: 'ch_frost', name: 'Frostlight Chapel', thaiName: 'โบสถ์แสงเหมันต์', x: 1060, y: 282 },
   z_lunaris: { id: 'ch_lunaris', name: 'Moonlight Chapel', thaiName: 'โบสถ์แสงจันทรา', x: 642, y: 330 },
   z_mirage: { id: 'ch_mirage', name: 'Oasis Sanctuary', thaiName: 'วิหารโอเอซิสกลางทราย', x: 1020, y: 338 },
-  z_coral: { id: 'ch_coral', name: 'Seaside Chapel', thaiName: 'โบสถ์ริมอ่าวปะการัง', x: 648, y: 232 },
+  z_coral: { id: 'ch_coral', name: 'Seaside Chapel', thaiName: 'โบสถ์ริมอ่าวปะการัง', x: 565, y: 185 },
 };
 
 function buildMultiZoneWorld(): BoardNode[] {
