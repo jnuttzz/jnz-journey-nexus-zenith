@@ -15,6 +15,10 @@ CREATE TABLE IF NOT EXISTS public.jnz_users (
 
 CREATE INDEX IF NOT EXISTS idx_jnz_users_user_key ON public.jnz_users (user_key);
 
+-- ให้สิทธิ์ role anon และ authenticated เข้าถึงตาราง jnz_users (จำเป็นสำหรับ Supabase รุ่นใหม่)
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.jnz_users TO anon, authenticated;
+
 -- เปิด Row Level Security (RLS)
 ALTER TABLE public.jnz_users ENABLE ROW LEVEL SECURITY;
 
