@@ -133,12 +133,28 @@ interface SupabaseUserRow {
 }
 
 function supabaseHeaders(extra?: Record<string, string>): Record<string, string> {
-  return {
+  const headers: Record<string, string> = {
     apikey: SUPABASE_ANON_KEY,
-    Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
     'Content-Type': 'application/json',
     ...extra,
   };
+  // Legacy anon JWT keys (eyJ...) require Authorization Bearer.
+  // New Supabase publishable keys (sb_publishable_...) must NOT be sent as Bearer JWT (causes 401).
+  if (SUPABASE_ANON_KEY.startsWith('eyJ')) {
+    headers.Authorization = `Bearer ${SUPABASE_ANON_KEY}`;
+  }
+  return headers;
+}
+
+async function readSupabaseError(res: Response, fallback: string): Promise<string> {
+  try {
+    const body = (await res.json()) as { message?: string; hint?: string; details?: string };
+    const msg = body?.message || body?.details || '';
+    if (msg) return `${fallback} (${res.status}): ${msg}`;
+  } catch {
+    // ignore json parse failure
+  }
+  return `${fallback} (${res.status})`;
 }
 
 function mapRowToProfile(row: SupabaseUserRow): UserProfile {
@@ -160,7 +176,7 @@ export async function sbGetUser(userKey: string): Promise<UserProfile | null> {
     headers: supabaseHeaders(),
   });
   if (!res.ok) {
-    throw new Error(`Database error (${res.status})`);
+    throw new Error(await readSupabaseError(res, 'Database error'));
   }
   const rows = (await res.json()) as SupabaseUserRow[];
   return rows.length > 0 ? mapRowToProfile(rows[0]) : null;
@@ -186,7 +202,7 @@ export async function sbInsertUser(profile: UserProfile): Promise<UserProfile> {
     throw new Error('USER_EXISTS');
   }
   if (!res.ok) {
-    throw new Error(`ไม่สามารถสร้างบัญชีในฐานข้อมูลได้ (${res.status})`);
+    throw new Error(await readSupabaseError(res, 'ไม่สามารถสร้างบัญชีในฐานข้อมูลได้'));
   }
   const rows = (await res.json()) as SupabaseUserRow[];
   return rows.length > 0 ? mapRowToProfile(rows[0]) : profile;
