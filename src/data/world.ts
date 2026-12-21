@@ -578,7 +578,10 @@ function buildMultiZoneWorld(): BoardNode[] {
         color: '#fef08a',
         neighbors: [],
       });
-      link(bp.city.id, chCfg.id);
+      // z_coral already connects Coral Haven -> Seaside Chapel via the wooden boardwalk road
+      if (bp.zoneId !== 'z_coral') {
+        link(bp.city.id, chCfg.id);
+      }
     }
     for (const lm of bp.landmarks) {
       add({
