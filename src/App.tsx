@@ -66,7 +66,7 @@ import {
   syncPlayerMaxHp,
 } from './engine/gameState';
 import { getCurrentSessionUser, recordUserStat } from './engine/userStore';
-import { formatRoomCode, onlineManager, OnlineSessionInfo } from './engine/onlineSync';
+import { clearLastOnlineSession, formatRoomCode, onlineManager, OnlineSessionInfo } from './engine/onlineSync';
 import { LanguageSwitcher, useI18n } from './i18n/i18n';
 import { BattleState, GameState, PlayerState } from './types/game';
 
@@ -151,6 +151,7 @@ export function App() {
   } | null>(null);
   const [drawerMode, setDrawerMode] = useState<null | 'spell' | 'dice'>(null);
   const [dockMenuOpen, setDockMenuOpen] = useState(false);
+  const [sidebarDrawerOpen, setSidebarDrawerOpen] = useState(false);
   const [muted, setMuted] = useState(false);
   const [bgmMuted, setBgmMuted] = useState(false);
   const [fastAi, setFastAi] = useState(false);
@@ -537,16 +538,28 @@ export function App() {
         if (dcPlayer && dcPlayer.isHuman) {
           dcPlayer.isHuman = false;
           logEvent(state, `⚠️ [Online] ${name} หลุดการเชื่อมต่อ — ระบบให้ AI ควบคุมแทนชั่วคราว!`, 'warn');
-          showMapToast(`⚠️ ${name} หลุดการเชื่อมต่อ (AI ควบคุมแทน)`, 'warn', 3200);
+          showMapToast(`⚠️ ${name} หลุดการเชื่อมต่อ (AI ควบคุมแทนชั่วคราว)`, 'warn', 3200);
           rerender(state);
         }
       } else if (onlineSession.role === 'guest' && playerId === 'p1') {
-        showMapToast('⚠️ ขาดการเชื่อมต่อจาก Host!', 'warn', 4000);
+        showMapToast('⚠️ ขาดการเชื่อมต่อจาก Host — กลับหน้า Online Lobby เพื่อกดกลับเข้าห้องได้!', 'warn', 4500);
+      }
+    });
+    const offReconn = onlineManager.onPeerReconnect((playerId, name) => {
+      if (onlineSession.role === 'host' && state) {
+        const rcPlayer = state.players.find((p) => p.id === playerId);
+        if (rcPlayer) {
+          rcPlayer.isHuman = true;
+          logEvent(state, `🔄 [Online] ${name} กลับเข้าสู่ห้องและควบคุมตัวละครต่อแล้ว!`, 'gold');
+          showMapToast(`🔄 ${name} กลับเข้าห้องแล้ว!`, 'gold', 3000);
+          rerender(state);
+        }
       }
     });
     return () => {
       offSync();
       offDisc();
+      offReconn();
     };
   }, [onlineSession, screen, state]);
 
@@ -1730,10 +1743,33 @@ export function App() {
           <button className="btn btn-sm btn-ghost btn-icon-flex" onClick={toggleMute} title={bi('เปิด/ปิดเสียงทั้งหมด', 'Mute All Audio')}>
             <img src={muted ? UI_ICONS.audioOff : UI_ICONS.audioOn} alt="audio" width={16} height={16} />
           </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost btn-icon-flex mobile-sidebar-toggle"
+            onClick={() => {
+              sfx.playClick();
+              setSidebarDrawerOpen((v) => !v);
+            }}
+            title={bi('เปิด/ปิด Log และผนึก', 'Toggle Log & Seals')}
+          >
+            {sidebarDrawerOpen ? '✕' : '📜'} {bi('Log/ผนึก', 'Log')}
+          </button>
           <button className="btn btn-sm btn-ghost btn-icon-flex" onClick={() => setModal({ type: 'help' })}>
             <img src={UI_ICONS.info} alt="info" width={15} height={15} /> {t('hudRules')}
           </button>
-          <button className="btn btn-sm btn-ghost btn-icon-flex" onClick={() => { if (onlineSession) { onlineManager.leaveRoom(); setOnlineSession(null); } else { saveGameState(state, activeUserId); } setScreen('title'); }}>
+          <button
+            className="btn btn-sm btn-ghost btn-icon-flex"
+            onClick={() => {
+              if (onlineSession) {
+                if (state.winner) clearLastOnlineSession();
+                onlineManager.leaveRoom();
+                setOnlineSession(null);
+              } else {
+                saveGameState(state, activeUserId);
+              }
+              setScreen('title');
+            }}
+          >
             <img src={UI_ICONS.home} alt="home" width={15} height={15} /> {t('hudHome')}
           </button>
         </div>
@@ -1819,8 +1855,8 @@ export function App() {
 
           {(() => {
             const reachablePaths =
-              isHumanStepping && state.stepsLeft > 0
-                ? getReachablePaths(human.nodeId, state.stepsLeft, state.prevStepNodeId)
+              cur.isHuman && state.phase === 'STEP_MOVE' && state.stepsLeft > 0
+                ? getReachablePaths(cur.nodeId, state.stepsLeft, state.prevStepNodeId)
                 : {};
 
             return (
@@ -2156,8 +2192,11 @@ export function App() {
           )}
         </section>
 
-        {/* RIGHT SIDEBAR */}
-        <aside className="sidebar">
+        {/* RIGHT SIDEBAR (Slide-over drawer on Tablet & Mobile so the map stays HUGE!) */}
+        {sidebarDrawerOpen && (
+          <div className="sidebar-backdrop" onClick={() => setSidebarDrawerOpen(false)} />
+        )}
+        <aside className={`sidebar ${sidebarDrawerOpen ? 'drawer-open' : ''}`}>
           {state.demonKing && (() => {
             const dk = state.demonKing;
             const ev = evaluateDemonSeals(human, getPlayerScore(human), countSpecialCards(human), dk);

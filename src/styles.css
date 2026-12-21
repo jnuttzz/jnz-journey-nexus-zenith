@@ -3863,28 +3863,117 @@ html, body {
   padding-right: max(12px, env(safe-area-inset-right));
 }
 
-/* Tablet (iPad / Android Tablet) */
+/* Default: hide mobile sidebar toggle & backdrop on desktop */
+.mobile-sidebar-toggle {
+  display: none !important;
+}
+.sidebar-backdrop {
+  display: none;
+}
+
+/* Tablet (iPad / Android Tablet) — BIG MAP + collapsible Log/Seals drawer */
 @media (max-width: 1080px) {
+  .mobile-sidebar-toggle {
+    display: inline-flex !important;
+  }
+
+  #app {
+    height: 100dvh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .top-hud {
+    padding: 4px 10px;
+    padding-top: max(4px, env(safe-area-inset-top));
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .brand-sub {
+    display: none;
+  }
+
+  .brand-title {
+    font-size: 13.5px;
+  }
+
+  .hud-pills {
+    gap: 5px;
+  }
+
+  .hud-pills .pill {
+    font-size: 11px;
+    padding: 2px 8px;
+  }
+
   .main-layout {
-    grid-template-columns: 1fr;
-    grid-template-rows: minmax(52dvh, 1fr) auto;
-    overflow-y: auto;
+    flex: 1 1 auto;
+    min-height: 0;
+    grid-template-columns: 1fr !important;
+    grid-template-rows: 1fr !important;
+    position: relative;
+    overflow: hidden;
   }
 
   .board-stage {
-    min-height: 52dvh;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+  }
+
+  /* Sidebar becomes a sleek right slide-over drawer so the map takes FULL height! */
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(2, 6, 23, 0.55);
+    backdrop-filter: blur(2px);
+    z-index: 44;
   }
 
   .sidebar {
-    max-height: 36dvh;
-    border-left: none;
-    border-top: 1px solid rgba(148, 163, 184, 0.25);
-    padding: 8px 10px;
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(340px, 86vw);
+    max-height: 100dvh;
+    z-index: 45;
+    transform: translateX(105%);
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    background: rgba(9, 15, 29, 0.97);
+    border-left: 1px solid rgba(245, 158, 11, 0.4);
+    padding: 12px;
+    padding-top: max(12px, env(safe-area-inset-top));
+    box-shadow: -12px 0 36px rgba(0, 0, 0, 0.7);
+    overflow-y: auto;
+  }
+
+  .sidebar.drawer-open {
+    transform: translateX(0);
+  }
+
+  .bottom-hud {
+    flex-shrink: 0;
+    padding: 5px 8px;
+    padding-bottom: max(6px, env(safe-area-inset-bottom));
   }
 
   .bottom-heroes-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    gap: 6px;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 5px;
+  }
+
+  .bottom-hero-card {
+    padding: 4px 6px;
+    gap: 5px;
+  }
+
+  .bottom-hero-avatar {
+    width: 34px;
+    height: 34px;
   }
 
   .dokapon-turn-strip {
@@ -3892,6 +3981,8 @@ html, body {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
+    top: 6px;
+    right: 6px;
   }
 
   .dokapon-turn-strip::-webkit-scrollbar {
@@ -3899,10 +3990,22 @@ html, body {
   }
 
   .cam-controls {
-    max-width: calc(100% - 16px);
+    max-width: 56%;
     flex-wrap: nowrap;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
+    top: 6px;
+    left: 6px;
+    gap: 4px;
+    scrollbar-width: none;
+  }
+
+  .cam-controls::-webkit-scrollbar {
+    display: none;
+  }
+
+  .map-bottom-dock {
+    bottom: 8px;
   }
 
   .binder-grid {
@@ -3914,17 +4017,13 @@ html, body {
 @media (max-width: 720px) {
   .top-hud {
     flex-wrap: wrap;
-    gap: 6px;
-    padding: 6px 8px;
-    padding-top: max(6px, env(safe-area-inset-top));
+    gap: 5px;
+    padding: 5px 8px;
+    padding-top: max(5px, env(safe-area-inset-top));
   }
 
   .brand-title {
-    font-size: 13px;
-  }
-
-  .brand-sub {
-    display: none;
+    font-size: 12.5px;
   }
 
   .hud-pills {
@@ -3932,7 +4031,7 @@ html, body {
     width: 100%;
     overflow-x: auto;
     justify-content: flex-start;
-    padding-bottom: 2px;
+    padding-bottom: 1px;
   }
 
   .top-actions {
@@ -3941,29 +4040,30 @@ html, body {
   }
 
   .top-actions .btn-sm {
-    padding: 5px 8px;
-    font-size: 11.5px;
-    min-height: 34px;
+    padding: 4px 7px;
+    font-size: 11px;
+    min-height: 32px;
+  }
+
+  .bottom-heroes-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 4px;
+  }
+
+  .bottom-hero-avatar {
+    width: 30px;
+    height: 30px;
   }
 
   .lgr-roll-btn {
     padding: 10px 18px;
     font-size: 14px;
-    min-height: 48px;
+    min-height: 46px;
   }
 
   .dock-menu-btn {
-    width: 48px;
-    height: 48px;
-  }
-
-  .bottom-hero-card {
-    padding: 5px 7px;
-  }
-
-  .bottom-hero-avatar {
-    width: 34px;
-    height: 34px;
+    width: 46px;
+    height: 46px;
   }
 
   /* Battle Modal — smooth horizontal scroll for card hand on phones */

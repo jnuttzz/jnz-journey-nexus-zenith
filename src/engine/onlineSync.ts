@@ -25,9 +25,10 @@ export interface OnlineRoomSnapshot {
 
 export type OnlineMessage =
   | { type: 'join_req'; name: string; heroId: string; deck: string[] }
+  | { type: 'rejoin_req'; name: string; playerId: string }
   | { type: 'lobby_update'; snapshot: OnlineRoomSnapshot; yourSlotIndex?: number }
   | { type: 'player_update'; heroId?: string; deck?: string[]; ready?: boolean; name?: string }
-  | { type: 'start_game'; state: GameState; snapshot: OnlineRoomSnapshot }
+  | { type: 'start_game'; state: GameState; snapshot: OnlineRoomSnapshot; yourSlotIndex?: number }
   | { type: 'sync_state'; state: GameState; fromPlayerId: string; seq: number }
   | { type: 'room_error'; message: string };
 
@@ -38,10 +39,54 @@ export interface OnlineSessionInfo {
   localSlotIndex: number;
 }
 
+export interface SavedOnlineSession {
+  roomCode: string;
+  playerId: string;
+  name: string;
+  role: 'host' | 'guest';
+  updatedAt: number;
+}
+
+const LAST_ONLINE_KEY = 'jnz_last_online_session_v1';
+
+export function getLastOnlineSession(): SavedOnlineSession | null {
+  try {
+    const raw = localStorage.getItem(LAST_ONLINE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SavedOnlineSession;
+    if (!parsed?.roomCode || !parsed?.playerId) return null;
+    // Expire saved room hint after 6 hours
+    if (Date.now() - (parsed.updatedAt || 0) > 6 * 60 * 60 * 1000) {
+      localStorage.removeItem(LAST_ONLINE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastOnlineSession(session: SavedOnlineSession): void {
+  try {
+    localStorage.setItem(LAST_ONLINE_KEY, JSON.stringify({ ...session, updatedAt: Date.now() }));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearLastOnlineSession(): void {
+  try {
+    localStorage.removeItem(LAST_ONLINE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 type LobbyListener = (snapshot: OnlineRoomSnapshot) => void;
 type StartListener = (state: GameState, snapshot: OnlineRoomSnapshot, session: OnlineSessionInfo) => void;
 type StateListener = (state: GameState, fromPlayerId: string) => void;
 type DisconnectListener = (playerId: string, name: string) => void;
+type ReconnectListener = (playerId: string, name: string) => void;
 type ErrorListener = (message: string) => void;
 
 const PEER_PREFIX = 'jnz-zenith-room-';
@@ -73,11 +118,13 @@ class OnlineManager {
   private localSlotIndex = 0;
   private syncSeq = 0;
   private lastRecvSeq = 0;
+  private hostLatestState: GameState | null = null;
 
   private lobbyListeners = new Set<LobbyListener>();
   private startListeners = new Set<StartListener>();
   private stateListeners = new Set<StateListener>();
   private disconnectListeners = new Set<DisconnectListener>();
+  private reconnectListeners = new Set<ReconnectListener>();
   private errorListeners = new Set<ErrorListener>();
 
   public getSession(): OnlineSessionInfo | null {
@@ -116,6 +163,11 @@ class OnlineManager {
   public onPeerDisconnect(fn: DisconnectListener): () => void {
     this.disconnectListeners.add(fn);
     return () => this.disconnectListeners.delete(fn);
+  }
+
+  public onPeerReconnect(fn: ReconnectListener): () => void {
+    this.reconnectListeners.add(fn);
+    return () => this.reconnectListeners.delete(fn);
   }
 
   public onError(fn: ErrorListener): () => void {
@@ -163,6 +215,7 @@ class OnlineManager {
     this.localSlotIndex = 0;
     this.syncSeq = 0;
     this.lastRecvSeq = 0;
+    this.hostLatestState = null;
   }
 
   public createRoom(opts: {
@@ -275,6 +328,35 @@ class OnlineManager {
         this.snapshot.players.push(slot);
         this.broadcastLobbyToGuests();
         this.emitLobby();
+      } else if (msg.type === 'rejoin_req') {
+        if (!this.snapshot.started || !this.hostLatestState) {
+          conn.send({ type: 'room_error', message: 'ห้องนี้ยังไม่ได้เริ่มเกม หรือไม่พบข้อมูลเกมเดิม' } as OnlineMessage);
+          return;
+        }
+        const matchSlot =
+          this.snapshot.players.find((p) => p.playerId === msg.playerId) ??
+          this.snapshot.players.find((p) => p.name.toLowerCase() === (msg.name || '').toLowerCase());
+        if (!matchSlot) {
+          conn.send({ type: 'room_error', message: 'ไม่พบข้อมูลผู้เล่นของคุณในห้องนี้' } as OnlineMessage);
+          return;
+        }
+        // Replace old connection cleanly
+        const oldPeerId = matchSlot.peerId;
+        if (oldPeerId && oldPeerId !== conn.peer) {
+          this.guestConns.delete(oldPeerId);
+        }
+        matchSlot.peerId = conn.peer;
+        matchSlot.connected = true;
+        this.guestConns.set(conn.peer, conn);
+        this.broadcastLobbyToGuests();
+        this.emitLobby();
+        this.reconnectListeners.forEach((fn) => fn(matchSlot.playerId, matchSlot.name));
+        conn.send({
+          type: 'start_game',
+          state: JSON.parse(JSON.stringify(this.hostLatestState)),
+          snapshot: this.snapshot,
+          yourSlotIndex: matchSlot.slotIndex,
+        } as OnlineMessage);
       } else if (msg.type === 'player_update') {
         const slot = this.snapshot.players.find((p) => p.peerId === conn.peer);
         if (!slot) return;
@@ -402,9 +484,21 @@ class OnlineManager {
               resolve(msg.snapshot);
             }
           } else if (msg.type === 'start_game') {
+            window.clearTimeout(timeout);
             this.snapshot = msg.snapshot;
+            if (typeof msg.yourSlotIndex === 'number') {
+              this.localSlotIndex = msg.yourSlotIndex;
+            }
             const session = this.getSession();
             if (session) {
+              const mySlot = msg.snapshot.players[session.localSlotIndex];
+              saveLastOnlineSession({
+                roomCode: session.roomCode,
+                playerId: session.localPlayerId,
+                name: mySlot?.name || opts.name,
+                role: 'guest',
+                updatedAt: Date.now(),
+              });
               this.startListeners.forEach((fn) => fn(msg.state, msg.snapshot, session));
             }
           } else if (msg.type === 'sync_state') {
@@ -475,26 +569,154 @@ class OnlineManager {
     }
   }
 
+  public rejoinRoom(opts: {
+    roomCode: string;
+    name: string;
+    playerId: string;
+  }): Promise<{ state: GameState; snapshot: OnlineRoomSnapshot; session: OnlineSessionInfo }> {
+    this.leaveRoom();
+    const cleanCode = normalizeRoomCode(opts.roomCode);
+    if (!cleanCode) {
+      return Promise.reject(new Error('ไม่พบรหัสห้องล่าสุดสำหรับเชื่อมต่อกลับ'));
+    }
+    const targetPeerId = `${PEER_PREFIX}${cleanCode}`;
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const peer = new Peer({ debug: 0 });
+      this.peer = peer;
+
+      const timeout = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          this.leaveRoom();
+          reject(new Error('ไม่สามารถกลับเข้าห้องได้ (Host อาจปิดห้องไปแล้ว)'));
+        }
+      }, 12000);
+
+      peer.on('open', () => {
+        const conn = peer.connect(targetPeerId, { reliable: true });
+        this.hostConn = conn;
+
+        conn.on('open', () => {
+          this.role = 'guest';
+          conn.send({
+            type: 'rejoin_req',
+            name: opts.name,
+            playerId: opts.playerId,
+          } as OnlineMessage);
+        });
+
+        conn.on('data', (raw) => {
+          const msg = raw as OnlineMessage;
+          if (!msg) return;
+
+          if (msg.type === 'room_error') {
+            window.clearTimeout(timeout);
+            if (!settled) {
+              settled = true;
+              this.leaveRoom();
+              reject(new Error(msg.message));
+            }
+          } else if (msg.type === 'start_game') {
+            window.clearTimeout(timeout);
+            this.snapshot = msg.snapshot;
+            if (typeof msg.yourSlotIndex === 'number') {
+              this.localSlotIndex = msg.yourSlotIndex;
+            }
+            const session = this.getSession();
+            if (session) {
+              saveLastOnlineSession({
+                roomCode: session.roomCode,
+                playerId: session.localPlayerId,
+                name: msg.snapshot.players[session.localSlotIndex]?.name || opts.name,
+                role: 'guest',
+                updatedAt: Date.now(),
+              });
+              if (!settled) {
+                settled = true;
+                resolve({ state: msg.state, snapshot: msg.snapshot, session });
+              }
+            }
+          } else if (msg.type === 'lobby_update') {
+            this.snapshot = msg.snapshot;
+            if (typeof msg.yourSlotIndex === 'number') {
+              this.localSlotIndex = msg.yourSlotIndex;
+            }
+            this.emitLobby();
+          } else if (msg.type === 'sync_state') {
+            if (msg.seq > this.lastRecvSeq) {
+              this.lastRecvSeq = msg.seq;
+              this.stateListeners.forEach((fn) => fn(msg.state, msg.fromPlayerId));
+            }
+          }
+        });
+
+        conn.on('close', () => {
+          if (this.role === 'guest') {
+            this.emitError('ขาดการเชื่อมต่อจาก Host');
+            this.disconnectListeners.forEach((fn) => fn('p1', 'Host'));
+          }
+        });
+
+        conn.on('error', () => {
+          window.clearTimeout(timeout);
+          if (!settled) {
+            settled = true;
+            this.leaveRoom();
+            reject(new Error('เชื่อมต่อกลับเข้าห้องไม่สำเร็จ'));
+          }
+        });
+      });
+
+      peer.on('error', (err) => {
+        window.clearTimeout(timeout);
+        const msg = err?.type === 'peer-unavailable'
+          ? 'ห้องนี้ถูกปิดไปแล้ว ไม่สามารถเชื่อมต่อกลับได้'
+          : err?.message || 'เกิดข้อผิดพลาดในการเชื่อมต่อกลับ';
+        if (!settled) {
+          settled = true;
+          this.leaveRoom();
+          reject(new Error(msg));
+        }
+      });
+    });
+  }
+
   public broadcastGameStart(initialState: GameState): void {
     if (this.role !== 'host' || !this.snapshot) return;
     this.snapshot.started = true;
-    const msg: OnlineMessage = {
-      type: 'start_game',
-      state: JSON.parse(JSON.stringify(initialState)),
-      snapshot: this.snapshot,
-    };
-    this.guestConns.forEach((conn) => {
-      if (conn.open) conn.send(msg);
+    this.hostLatestState = JSON.parse(JSON.stringify(initialState));
+    saveLastOnlineSession({
+      roomCode: this.snapshot.roomCode,
+      playerId: 'p1',
+      name: this.snapshot.players[0]?.name || 'Host',
+      role: 'host',
+      updatedAt: Date.now(),
+    });
+    this.guestConns.forEach((conn, pid) => {
+      if (!conn.open) return;
+      const slot = this.snapshot!.players.find((p) => p.peerId === pid);
+      conn.send({
+        type: 'start_game',
+        state: JSON.parse(JSON.stringify(initialState)),
+        snapshot: this.snapshot!,
+        yourSlotIndex: slot?.slotIndex,
+      } as OnlineMessage);
     });
   }
 
   public broadcastGameState(state: GameState): void {
     const session = this.getSession();
     if (!session) return;
+    const clonedState = JSON.parse(JSON.stringify(state)) as GameState;
+    if (this.role === 'host') {
+      this.hostLatestState = clonedState;
+    }
     this.syncSeq = Math.max(this.syncSeq, this.lastRecvSeq) + 1;
     const msg: OnlineMessage = {
       type: 'sync_state',
-      state: JSON.parse(JSON.stringify(state)),
+      state: clonedState,
       fromPlayerId: session.localPlayerId,
       seq: this.syncSeq,
     };

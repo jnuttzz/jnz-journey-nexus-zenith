@@ -602,13 +602,13 @@ export const BoardMap: React.FC<Props> = ({
           <line key={e.key} x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2} className="map-edge" />
         ))}
 
-        {/* Glowing Animated Path Beams to Valid Next Steps */}
+        {/* Glowing Animated Path Beams to Valid Next Steps (drawn from ACTIVE player cur.nodeId so P1 & P2 see identical lines!) */}
         {cur.isHuman &&
           state.phase === 'STEP_MOVE' &&
-          zoneNodeIds.has(human.nodeId) &&
+          zoneNodeIds.has(cur.nodeId) &&
           state.validNextSteps.map((nextId) => {
             if (!zoneNodeIds.has(nextId)) return null;
-            const fromNode = NODE_MAP[human.nodeId];
+            const fromNode = NODE_MAP[cur.nodeId];
             const toNode = NODE_MAP[nextId];
             return (
               <g key={`beam-${nextId}`} pointerEvents="none">

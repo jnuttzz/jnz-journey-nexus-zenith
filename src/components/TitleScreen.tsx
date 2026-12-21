@@ -5,7 +5,14 @@ import { CARDS, getCard, RARITIES } from '../data/cards';
 import { getHeroByAvatarOrId, getHeroCardAffinity, HERO_CHARACTERS } from '../data/characters';
 import { createInitialState, hasSavedGame, NewGameConfig } from '../engine/gameState';
 import { startPlayerTurn } from '../engine/boardEngine';
-import { formatRoomCode, onlineManager, OnlineRoomSnapshot, OnlineSessionInfo } from '../engine/onlineSync';
+import {
+  clearLastOnlineSession,
+  formatRoomCode,
+  getLastOnlineSession,
+  onlineManager,
+  OnlineRoomSnapshot,
+  OnlineSessionInfo,
+} from '../engine/onlineSync';
 import {
   getCurrentSessionUser,
   getDbMode,
@@ -1075,8 +1082,74 @@ export const TitleScreen: React.FC<Props> = ({ onStartNew, onContinue, onStartOn
           }
 
           if (!onlineRoom) {
+            const lastSavedOnline = getLastOnlineSession();
+            const handleRejoinLastRoom = async () => {
+              if (!lastSavedOnline) return;
+              setOnlineError('');
+              setOnlineBusy(true);
+              try {
+                const res = await onlineManager.rejoinRoom({
+                  roomCode: lastSavedOnline.roomCode,
+                  name: lastSavedOnline.name || user.userId,
+                  playerId: lastSavedOnline.playerId,
+                });
+                sfx.playFanfare();
+                onStartOnline?.(res.state, res.session);
+              } catch (err) {
+                sfx.playAlert();
+                setOnlineError(err instanceof Error ? err.message : 'ไม่สามารถกลับเข้าห้องเดิมได้');
+              } finally {
+                setOnlineBusy(false);
+              }
+            };
+
             return (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16, padding: '6px 0 12px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14, padding: '6px 0 12px' }}>
+                {lastSavedOnline && lastSavedOnline.role === 'guest' && (
+                  <div
+                    className="panel"
+                    style={{
+                      borderColor: '#10b981',
+                      background: 'linear-gradient(90deg, rgba(6,78,59,0.45), rgba(15,23,42,0.92))',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: 10,
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 800, color: '#6ee7b7', fontSize: 15 }}>
+                        🔄 พบห้องล่าสุดที่คุณหลุดการเชื่อมต่อ: {formatRoomCode(lastSavedOnline.roomCode)}
+                      </div>
+                      <div style={{ fontSize: 12.5, color: '#cbd5e1', marginTop: 2 }}>
+                        ผู้เล่น: <strong>{lastSavedOnline.name}</strong> ({lastSavedOnline.playerId.toUpperCase()}) — กดเพื่อกลับเข้าเล่นต่อทันที!
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-success"
+                        disabled={onlineBusy}
+                        onClick={handleRejoinLastRoom}
+                      >
+                        {onlineBusy ? '⏳ กำลังเชื่อมต่อกลับ...' : '🔄 กลับเข้าห้องล่าสุด'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => {
+                          clearLastOnlineSession();
+                          setOnlineError('');
+                        }}
+                      >
+                        ✕ ล้าง
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
                 {/* CREATE ROOM CARD */}
                 <div className="panel" style={{ borderColor: 'rgba(251,191,36,0.55)', padding: 20 }}>
                   <h3 style={{ color: '#fde68a', fontSize: 18, marginBottom: 6 }}>🏠 สร้างห้อง Online (Host)</h3>
@@ -1150,6 +1223,7 @@ export const TitleScreen: React.FC<Props> = ({ onStartNew, onContinue, onStartOn
                       ⚠️ {onlineError}
                     </div>
                   )}
+                </div>
                 </div>
               </div>
             );
