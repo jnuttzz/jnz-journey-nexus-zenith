@@ -4581,3 +4581,76 @@ html, body {
     padding: 3px 7px !important;
   }
 }
+
+/* ==================== 6. iPAD GEN 8 / TOUCH GPU SMOOTHNESS (60 FPS) ==================== */
+@media (pointer: coarse), (hover: none) {
+  /* Remove expensive real-time backdrop blurs that stall A12/WebKit compositor */
+  .jnz-topbar,
+  .modal-backdrop,
+  .sidebar-backdrop,
+  .dock-dropup-menu,
+  .top-hud,
+  .bottom-hud,
+  .panel {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  .jnz-topbar {
+    background: rgba(9, 14, 28, 0.96) !important;
+  }
+
+  .modal-backdrop {
+    background: rgba(2, 6, 23, 0.86) !important;
+  }
+
+  .sidebar-backdrop {
+    background: rgba(2, 6, 23, 0.72) !important;
+  }
+
+  /* Promote SVG board & animated tokens to their own hardware GPU layers */
+  #board-svg {
+    will-change: transform;
+    transform: translateZ(0);
+    -webkit-transform: translateZ(0);
+    contain: layout style;
+  }
+
+  .player-token {
+    will-change: transform;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+  }
+
+  /* Disable heavy per-node SVG drop-shadow rasterization on iPad/mobile */
+  #board-svg .map-node image,
+  #board-svg .map-node rect,
+  #board-svg .map-node circle {
+    filter: none !important;
+  }
+
+  /* Simplify continuous ambient animations so panning & camera glide stay silky smooth */
+  .token-idle,
+  .token-turn-halo,
+  .token-combat-ring,
+  .reachable-guide-ring {
+    animation: none !important;
+  }
+
+  .lgr-roll-glow {
+    display: none !important;
+  }
+
+  .battle-modal-box,
+  .modal-box {
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.78) !important;
+  }
+
+  .fanned-hand,
+  .sidebar,
+  .jnz-topbar-nav,
+  .dokapon-turn-strip,
+  .cam-controls {
+    -webkit-overflow-scrolling: touch;
+  }
+}
