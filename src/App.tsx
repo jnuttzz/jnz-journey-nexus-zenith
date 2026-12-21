@@ -113,6 +113,7 @@ type ActiveModal =
   | { type: 'server_event_result'; summary: ServerEventSummary }
   | { type: 'battle_intervene'; rival: PlayerState; fromMidStep: boolean }
   | { type: 'sailor_intro'; step: number }
+  | { type: 'turn_order' }
   | { type: 'hotseat_handoff'; playerId: string }
   | { type: 'church'; churchId: string; healed?: boolean; blessed?: boolean; hpUpgraded?: boolean; blessMsg?: string }
   | { type: 'church_recovery'; playerId: string }
@@ -172,6 +173,7 @@ export function App() {
     seq: number;
   } | null>(null);
   const lastSealAlertSeqRef = useRef<number>(0);
+  const prevWaitingIntroRef = useRef<boolean>(false);
   const [diceAnim, setDiceAnim] = useState<{ dice: number[]; total: number; bonus?: number; label?: string; rolling: boolean } | null>(null);
   const [auctionBid, setAuctionBid] = useState<{ current: number; leader: PlayerState | null; turn: number }>({ current: 450, leader: null, turn: 0 });
   const [tick, setTick] = useState(0);
@@ -577,6 +579,16 @@ export function App() {
       offReconn();
     };
   }, [onlineSession, screen, state]);
+
+  // When Online intro gate transitions from waiting -> all ready, show the Turn Order Randomization Alert on EVERY player's device!
+  useEffect(() => {
+    const nowWaiting = Boolean(screen === 'game' && state && state.introPendingIds && state.introPendingIds.length > 0);
+    if (prevWaitingIntroRef.current && !nowWaiting && screen === 'game' && state && state.round === 1 && !battle) {
+      sfx.playFanfare();
+      setModal({ type: 'turn_order' });
+    }
+    prevWaitingIntroRef.current = nowWaiting;
+  }, [screen, state, state?.introPendingIds?.length, battle, tick]);
 
   // Self-healing AI watchdog: if it's an AI turn (e.g. after continuing a save or HMR) and no AI turn is running, resume automatically!
   useEffect(() => {
@@ -5537,19 +5549,23 @@ export function App() {
                     onClick={() => {
                       sfx.playClick();
                       if (isLast) {
-                        setModal(null);
                         if (state.introPendingIds && state.introPendingIds.length > 0) {
                           state.introPendingIds = state.introPendingIds.filter((id) => id !== human.id);
                           if (state.introPendingIds.length === 0) {
                             state.introPendingIds = undefined;
-                            logEvent(state, `🎉 ผู้เล่นทุกคนอ่านบทนำเสร็จแล้ว — เริ่มต้นเทิร์นที่ 1!`, 'gold');
-                            showMapToast(bi('🚀 ทุกคนพร้อมแล้ว! เริ่มต้นเทิร์นที่ 1!', '🚀 All players ready! Turn 1 begins!'), 'gold', 3200);
+                            prevWaitingIntroRef.current = false;
+                            logEvent(state, `🎲 สุ่มลำดับการเล่นเรียบร้อย: ${state.players.map((p, i) => `${i + 1}. ${p.name}`).join(' → ')}`, 'gold');
+                            sfx.playFanfare();
+                            setModal({ type: 'turn_order' });
                           } else {
+                            setModal(null);
                             showMapToast(bi('⏳ พร้อมแล้ว! รอผู้เล่นคนอื่นอ่านบทนำให้จบ...', '⏳ Ready! Waiting for others to finish intro...'), 'cyan', 3200);
                           }
                           rerender(state);
                         } else {
-                          showMapToast(bi('⚓ กด ROLL DICE เพื่อก้าวเท้าขึ้นฝั่งจาก Dawn Pier!', '⚓ Tap ROLL DICE to step ashore from Dawn Pier!'), 'gold', 3400);
+                          logEvent(state, `🎲 สุ่มลำดับการเล่นเรียบร้อย: ${state.players.map((p, i) => `${i + 1}. ${p.name}`).join(' → ')}`, 'gold');
+                          sfx.playFanfare();
+                          setModal({ type: 'turn_order' });
                         }
                       } else {
                         setModal({ type: 'sailor_intro', step: modal.step + 1 });
@@ -5560,6 +5576,120 @@ export function App() {
                   </button>
                 </div>
               </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {modal?.type === 'turn_order' && (() => {
+        const firstPlayer = state.players[0];
+        return (
+          <div className="modal-backdrop">
+            <div
+              className="modal-box"
+              style={{
+                maxWidth: 560,
+                width: '94vw',
+                border: '2px solid rgba(251, 191, 36, 0.85)',
+                background: 'linear-gradient(160deg, rgba(15, 23, 42, 0.98) 0%, rgba(12, 20, 38, 0.98) 100%)',
+                boxShadow: '0 20px 54px rgba(0,0,0,0.85), 0 0 32px rgba(245,158,11,0.28)',
+                textAlign: 'center',
+              }}
+            >
+              <div style={{ fontSize: 13, fontWeight: 800, color: '#fde047', letterSpacing: 1, marginBottom: 4 }}>
+                🎲 {bi('สุ่มลำดับการเล่นเรียบร้อย!', 'RANDOM TURN ORDER DECIDED!')}
+              </div>
+              <h2 style={{ fontSize: 22, color: '#fff', marginBottom: 14 }}>
+                {bi('ลำดับการเดินในเกมนี้', 'Turn Order for This Match')}
+              </h2>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16 }}>
+                {state.players.map((pl, idx) => {
+                  const ph = getHeroByAvatarOrId(pl.avatar);
+                  const isMe = pl.id === human.id;
+                  const rankColors = ['#fbbf24', '#cbd5e1', '#fb923c', '#94a3b8'];
+                  const rankColor = rankColors[idx] ?? '#94a3b8';
+                  return (
+                    <div
+                      key={pl.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        padding: '8px 12px',
+                        borderRadius: 12,
+                        background: idx === 0 ? 'rgba(245,158,11,0.16)' : 'rgba(30,41,59,0.72)',
+                        border: `1.5px solid ${idx === 0 ? '#fbbf24' : isMe ? ph.color : 'rgba(148,163,184,0.28)'}`,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                        <span
+                          style={{
+                            width: 30,
+                            height: 30,
+                            borderRadius: '50%',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontWeight: 900,
+                            fontSize: 14,
+                            color: '#0f172a',
+                            background: rankColor,
+                            flexShrink: 0,
+                          }}
+                        >
+                          {idx + 1}
+                        </span>
+                        <img
+                          src={getHeroPoseSprite(pl.avatar, idx === 0 ? 'attack' : 'idle')}
+                          alt={pl.name}
+                          style={{ width: 42, height: 42, objectFit: 'contain', flexShrink: 0 }}
+                        />
+                        <div style={{ textAlign: 'left', minWidth: 0 }}>
+                          <div style={{ fontWeight: 800, color: ph.color, fontSize: 14.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {pl.name} {isMe ? bi('(คุณ)', '(You)') : ''}
+                          </div>
+                          <div style={{ fontSize: 11.5, color: '#94a3b8' }}>
+                            {ph.name} · {pl.isHuman ? bi('👤 ผู้เล่น', '👤 Player') : '🤖 AI'}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className="pill"
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: 800,
+                          borderColor: idx === 0 ? '#fbbf24' : 'rgba(148,163,184,0.35)',
+                          color: idx === 0 ? '#fef08a' : '#cbd5e1',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {idx === 0 ? bi('⭐ เล่นคนแรก', '⭐ First') : bi(`ลำดับที่ ${idx + 1}`, `#${idx + 1}`)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-roll"
+                style={{ width: '100%', padding: '12px 18px', fontSize: 15.5 }}
+                onClick={() => {
+                  sfx.playClick();
+                  setModal(null);
+                  showMapToast(
+                    firstPlayer
+                      ? bi(`🚀 เริ่มเทิร์นที่ 1! ตาแรกเป็นของ ${firstPlayer.name}`, `🚀 Turn 1 begins! First up: ${firstPlayer.name}`)
+                      : bi('🚀 เริ่มเทิร์นที่ 1!', '🚀 Turn 1 begins!'),
+                    'gold',
+                    3400
+                  );
+                }}
+              >
+                🚀 {bi('เริ่มเทิร์นที่ 1 เลย!', 'Start Turn 1!')}
+              </button>
             </div>
           </div>
         );
