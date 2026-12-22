@@ -119,6 +119,7 @@ export function createBattle(opts: {
     maxCardsPerTurn?: number;
   };
   maxTurns?: number;
+  aiDifficulty?: 'easy' | 'normal' | 'hard';
 }): BattleState {
   const f1 = createFighter({
     id: opts.player.id,
@@ -159,6 +160,7 @@ export function createBattle(opts: {
     enemyTier: opts.enemyConfig.tier ?? (opts.mode === 'boss' || opts.mode === 'demon_king' || opts.mode === 'meteor' ? 4 : undefined),
     enemyMaxCardsPerTurn: opts.enemyConfig.maxCardsPerTurn ?? (opts.mode === 'pve' ? 2 : undefined),
     enemyDeckIds: [...opts.enemyConfig.deck],
+    aiDifficulty: opts.aiDifficulty ?? 'normal',
     interveningOwnerId: null,
     isHotseatPvp,
     rewardGold: opts.enemyConfig.gold ?? 95,
@@ -799,20 +801,144 @@ export function endBattleTurn(battle: BattleState): void {
   }
 }
 
-export function chooseNextEnemyBattleCardIndex(battle: BattleState): number {
-  if (battle.finished || battle.activeSide !== 'enemy') return -1;
-  if (battle.enemyMaxCardsPerTurn && battle.enemy.turnFlags.cardsPlayed >= battle.enemyMaxCardsPerTurn) {
+export function chooseNextEnemyBattleCardIndex(battle: BattleState, side: 'player' | 'enemy' = 'enemy'): number {
+  if (battle.finished || battle.activeSide !== side) return -1;
+  const self = battle[side];
+  const opp = battle[side === 'enemy' ? 'player' : 'enemy'];
+  if (side === 'enemy' && battle.enemyMaxCardsPerTurn && self.turnFlags.cardsPlayed >= battle.enemyMaxCardsPerTurn) {
     return -1;
   }
+
+  const diff = battle.aiDifficulty ?? 'normal';
+  const hpPct = self.hp / Math.max(1, self.maxHp);
+  const oppHp = opp.hp;
+  const statusTotal = self.status.poison + self.status.burn + self.status.chill + self.status.silence;
+
   let bestIdx = -1;
-  let bestScore = -1;
-  for (let i = 0; i < battle.enemy.hand.length; i++) {
-    if (!canPlayBattleCard(battle, 'enemy', i)) continue;
-    const c = getCard(battle.enemy.hand[i].id);
-    let score = (c.ap ?? 0) * 10 + 15;
-    if (c.gainAura || c.applyMark || c.spellEcho || c.adrenaline) score += 40;
-    if (c.heal && battle.enemy.hp < battle.enemy.maxHp * 0.6) score += 35;
-    if (c.dmg) score += c.dmg;
+  let bestScore = -9999;
+
+  for (let i = 0; i < self.hand.length; i++) {
+    if (!canPlayBattleCard(battle, side, i)) continue;
+    const c = getCard(self.hand[i].id);
+    if (!c) continue;
+
+    // Hero affinity multiplier awareness
+    const aff = getHeroCardAffinity(self.avatar, c).multiplier;
+    let score = (c.ap ?? 0) * 6 + 10;
+
+    // ---------- EASY MODE: casual, playful, occasional suboptimal choices ----------
+    if (diff === 'easy') {
+      if (c.dmg) score += c.dmg * 0.9;
+      if (c.shield || c.ward) score += ((c.shield ?? 0) + (c.ward ?? 0)) * 0.5;
+      if (c.heal && hpPct < 0.45) score += 28;
+      score += Math.random() * 48;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+      continue;
+    }
+
+    // ---------- NORMAL & HARD: smart tactical scoring ----------
+    const isHard = diff === 'hard';
+
+    // 1. Setup & Aura cards — always prefer EARLY in the turn!
+    if (c.gainAura) score += self.turnFlags.cardsPlayed === 0 ? 58 : 34;
+    if (c.spellEcho && self.hand.some((h) => getCard(h.id)?.arch === 'MAG' && getCard(h.id)?.type === 'attack')) {
+      score += isHard ? 72 : 46;
+    }
+    if (c.adrenaline && self.hand.filter((h) => (getCard(h.id)?.ap ?? 0) <= 1).length >= 2) {
+      score += isHard ? 66 : 42;
+    }
+    if (c.reduceHandAp && self.hand.length >= 3) {
+      score += isHard ? 76 : 48;
+    }
+
+    // 2. Draw cards — don't waste when hand is already full (6/6)!
+    if (c.draw) {
+      score += self.hand.length <= 4 ? (isHard ? 32 : 22) : -25;
+    }
+
+    // 3. Status Synergy (Mark -> Detonate, Poison -> Double, Burn -> Trigger)
+    if (c.applyMark) score += isHard ? 44 : 30;
+    if (c.detonateMark) {
+      score += opp.status.mark >= 2 ? (isHard ? 88 : 55) : opp.status.mark === 1 ? 30 : -15;
+    }
+    if (c.doublePoison) {
+      score += opp.status.poison >= 2 ? (isHard ? 82 : 52) : -30;
+    }
+    if (c.applyPoison) {
+      score += (c.applyPoison * 6) + (oppHp > 60 ? 12 : 0);
+    }
+    if (c.applyBurn && !(battle.mode === 'demon_king' && side === 'player')) {
+      score += c.applyBurn * 7;
+    }
+    if (c.triggerBurn && opp.status.burn >= 2) {
+      score += isHard ? 64 : 40;
+    }
+    if (c.applySilence && opp.hand.some((h) => getCard(h.id)?.arch === 'MAG')) {
+      score += isHard ? 36 : 18;
+    }
+
+    // 4. Direct Damage, Defense Counter-Picking & LETHAL detection!
+    let estDmg = 0;
+    if (c.phyDmg && c.magDmg) {
+      estDmg = (c.phyDmg + c.magDmg + self.turnFlags.phyBonus + self.turnFlags.nextMagBonus) * aff;
+      if (opp.ward > 0 && isHard) score += 28;
+    } else if (c.dmg) {
+      let base = c.dmg;
+      if (c.chainReq && c.chainDmg && self.turnFlags.chain >= c.chainReq) base = c.chainDmg;
+      if (c.bonusPerChain) base += Math.max(0, self.turnFlags.chain - 1) * c.bonusPerChain;
+      if (c.addShieldToDmg) base += self.shield;
+      if (c.antiMageBonus && opp.usedMagicPrevTurn) base += c.antiMageBonus;
+      const hits = c.hits ?? 1;
+      estDmg = base * hits * aff;
+      if (c.breakShield && opp.shield >= 12) score += isHard ? 46 : 26;
+      if (c.bonusOnWardBreak && opp.ward > 0) score += isHard ? 42 : 24;
+      if (c.pierceShield && opp.shield >= 10) score += isHard ? 40 : 22;
+      if (c.arch === 'MAG' && opp.shield >= 15 && isHard) score += 20;
+      if (c.arch === 'PHY' && opp.ward >= 8 && isHard) score += 18;
+      // Save big Combo Finishers until Chain >= 1 on Hard!
+      if (c.bonusPerChain && self.turnFlags.chain === 0 && self.hand.some((h) => (getCard(h.id)?.ap ?? 0) <= 1 && !getCard(h.id)?.bonusPerChain)) {
+        if (isHard) score -= 45;
+      }
+    }
+
+    if (estDmg > 0) {
+      score += estDmg * (isHard ? 1.45 : 1.15);
+      // LETHAL BONUS — finish off the enemy immediately!
+      if (estDmg >= oppHp + (c.pierceShield ? 0 : opp.shield * 0.4)) {
+        score += isHard ? 160 : 90;
+      }
+    }
+
+    // 5. Smart Defense — respect MAX_SHIELD / MAX_BARRIER (50) so AI never wastes cards!
+    if (c.shield) {
+      const room = Math.max(0, MAX_SHIELD - self.shield);
+      score += room <= 0 ? -40 : Math.min(c.shield, room) * (hpPct < 0.55 ? 1.4 : 0.85);
+    }
+    if (c.ward) {
+      const room = Math.max(0, MAX_BARRIER - self.ward);
+      score += room <= 0 ? -40 : Math.min(c.ward, room) * (hpPct < 0.55 ? 1.35 : 0.8);
+    }
+    if (c.stealDefenses && opp.shield + opp.ward >= 18) {
+      score += isHard ? 85 : 55;
+    }
+
+    // 6. Heal & Cleanse awareness
+    if (c.fullHeal) {
+      score += hpPct < 0.42 ? 120 : hpPct < 0.6 ? 50 : -50;
+    } else if (c.heal) {
+      score += hpPct < 0.5 ? 58 : hpPct < 0.72 ? 24 : -18;
+    }
+    if (c.cleanse && statusTotal >= 2) {
+      score += isHard ? 68 : 42;
+    } else if (c.cleanseOne && statusTotal >= 1) {
+      score += isHard ? 32 : 18;
+    }
+
+    if (!isHard) score += Math.random() * 14;
+
     if (score > bestScore) {
       bestScore = score;
       bestIdx = i;

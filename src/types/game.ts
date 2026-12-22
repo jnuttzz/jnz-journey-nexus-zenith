@@ -408,6 +408,7 @@ export interface BattleState {
   enemyTier?: 1 | 2 | 3 | 4;
   enemyMaxCardsPerTurn?: number;
   enemyDeckIds?: string[];
+  aiDifficulty?: AiDifficulty;
   interveningOwnerId?: string | null;
   isHotseatPvp?: boolean;
   pendingOnlineReaction?: {

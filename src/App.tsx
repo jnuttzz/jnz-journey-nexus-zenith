@@ -813,6 +813,7 @@ export function App() {
       player: human,
       enemyConfig: enemyCfg,
       maxTurns: opts.maxTurns ?? 3,
+      aiDifficulty: diff,
     });
     if (opts.interveningOwnerId) {
       b.interveningOwnerId = opts.interveningOwnerId;
@@ -4576,6 +4577,7 @@ export function App() {
             mode: 'pvp',
             player: p1,
             maxTurns: 25,
+            aiDifficulty: diff,
             enemyConfig: {
               id: p2.id,
               name: `${p2.name} (Arena)`,
@@ -4598,16 +4600,7 @@ export function App() {
             let cardsPlayedThisTurn = 0;
             const maxCards = 3;
             while (!simBattle.finished && simBattle.activeSide === side && cardsPlayedThisTurn < maxCards) {
-              let pickIdx = -1;
-              if (side === 'enemy') {
-                pickIdx = chooseNextEnemyBattleCardIndex(simBattle);
-              } else {
-                const f = simBattle.player;
-                pickIdx = f.hand.findIndex((h) => {
-                  const c = getCard(h.id);
-                  return c && c.kind === 'battle' && (c.ap ?? 0) <= f.aura;
-                });
-              }
+              const pickIdx = chooseNextEnemyBattleCardIndex(simBattle, side);
               if (pickIdx < 0) break;
               playBattleCard(simBattle, side, pickIdx);
               cardsPlayedThisTurn++;
@@ -4704,6 +4697,7 @@ export function App() {
             mode: 'pvp',
             player: fighterA,
             maxTurns: 99,
+            aiDifficulty: diff,
             enemyConfig: {
               id: fighterB.id,
               name: `${fighterB.name} (Arena)`,
