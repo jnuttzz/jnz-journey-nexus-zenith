@@ -77,24 +77,23 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
-  scrollbar-width: thin;
-  scrollbar-color: #00f0ff #090f1d;
 }
 
 ::-webkit-scrollbar {
-  width: 9px;
-  height: 9px;
+  width: 10px;
+  height: 10px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #090f1d;
-  border-left: 1px solid rgba(0, 240, 255, 0.12);
+  background: rgba(9, 15, 29, 0.92);
+  border-left: 1px solid rgba(0, 240, 255, 0.14);
 }
 
 ::-webkit-scrollbar-thumb {
   background: linear-gradient(180deg, #00f0ff, #f59e0b);
   border-radius: 999px;
   border: 2px solid #090f1d;
+  cursor: pointer;
 }
 
 ::-webkit-scrollbar-thumb:hover {
@@ -104,7 +103,7 @@
 html {
   scroll-behavior: smooth;
   overflow-y: auto;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 body {
@@ -112,7 +111,8 @@ body {
   background: radial-gradient(circle at 30% 20%, #172542 0%, var(--bg-deep) 75%);
   color: var(--text-main);
   min-height: 100vh;
-  overflow-x: hidden;
+  overflow-x: clip;
+  overflow-y: visible;
   user-select: none;
 }
 
@@ -4655,7 +4655,11 @@ html, body {
   }
 }
 
-/* ==================== 7. iPAD & TABLET BATTLE PHASE FIT (keeps END TURN visible!) ==================== */
+/* Always allow smooth scrollbar dragging inside desktop battle modal too */
+.battle-modal-box {
+  max-height: 96vh;
+  overflow-y: auto;
+}
 @media (max-width: 1180px), (max-height: 860px) {
   .battle-modal-box {
     max-height: 96dvh !important;
