@@ -560,7 +560,16 @@ export const PortalGuide: React.FC<{ onGoPlay: () => void; onGoCodex: () => void
           <ul>
             <li>{bi('ดูดซับดาเมจสายเวทมนตร์ทั้ง 6 ธาตุ (MAG) ได้ 100% เต็ม', 'Absorbs 100% of all 6-element Magic (MAG) damage')}</li>
             <li>{bi('เมื่อโดนตีด้วยกายภาพ (PHY): ม่าน Barrier จะช่วยซับดาเมจให้ 30% ก่อน แล้วแตกสลายทันที (ที่เหลือ 70% เข้า Shield/HP)', 'Against Physical (PHY): Barrier cushions 30% of the hit before shattering immediately (remaining 70% hits Shield/HP)')}</li>
-            <li>{bi('สามารถสะสมทั้ง Shield และ Barrier พร้อมกัน หรือใช้ [Tactical Shift] สลับค่าสองเกราะเพื่อแก้ทางศัตรู!', 'Stack both Shield and Barrier together, or play [Tactical Shift] to swap Shield ↔ Barrier mid-battle!')}</li>
+            <li>{bi('สามารถสะสมทั้ง Shield และ Barrier พร้อมกัน (สูงสุดอย่างละ 50) หรือใช้ [Tactical Shift] สลับค่าสองเกราะเพื่อแก้ทางศัตรู!', 'Stack both Shield and Barrier together (capped at 50 each), or play [Tactical Shift] to swap Shield ↔ Barrier mid-battle!')}</li>
+          </ul>
+        </div>
+        <div className="guide-card" style={{ borderColor: 'rgba(16,185,129,0.6)' }}>
+          <h3 style={{ color: '#6ee7b7' }}>{bi('🔗 ค่า CHAIN (คอมโบต่อเนื่องในเทิร์น)', '🔗 CHAIN (Turn Combo Counter)')}</h3>
+          <p className="guide-tag" style={{ color: '#a7f3d0' }}>{bi('นับจำนวนการ์ดที่ใช้ไปแล้วในเทิร์นนี้', 'Counts cards played during your current turn')}</p>
+          <ul>
+            <li>{bi('ทุกครั้งที่คุณใช้การ์ด 1 ใบในเทิร์น ค่า Chain จะเพิ่มขึ้น +1 (เช่น [Feint Step] เพิ่มให้ +2)', 'Every card you play adds +1 Chain (some skills like [Feint Step] grant +2 Chain).')}</li>
+            <li>{bi('ยิ่ง Chain สูง การ์ดสาย Combo อย่าง [Throwing Knife], [Mark Harvest], [Combo Finisher] และ [Phantom Combo] จะปลดล็อกโบนัสหรือทำดาเมจแรงขึ้นมาก!', 'Higher Chain unlocks bonus effects and huge scaling on Combo cards like [Throwing Knife], [Mark Harvest], [Combo Finisher] & [Phantom Combo].')}</li>
+            <li>{bi('ค่า Chain จะรีเซ็ตกลับเป็น 0 เมื่อจบเทิร์นต่อสู้ของคุณ', 'Chain resets to 0 when your battle turn ends.')}</li>
           </ul>
         </div>
       </div>

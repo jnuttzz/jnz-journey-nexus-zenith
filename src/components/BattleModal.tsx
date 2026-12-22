@@ -555,7 +555,13 @@ export const BattleModal: React.FC<Props> = ({ battle, onlineLocalPlayerId, onUp
               {battle.maxTurns < 99 ? `/${battle.maxTurns}` : ''}
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
-              <span className="pill" style={{ borderColor: '#10b981', color: '#6ee7b7' }}>🔗 Chain: {p.turnFlags.chain}</span>
+              <span
+                className="pill"
+                style={{ borderColor: '#10b981', color: '#6ee7b7', cursor: 'help' }}
+                title="Chain คือจำนวนการ์ดที่คุณใช้ไปแล้วในเทิร์นนี้ (รีเซ็ตเป็น 0 เมื่อจบเทิร์น) — ยิ่ง Chain สูง การ์ดสาย Combo เช่น Throwing Knife, Mark Harvest, Combo Finisher, Phantom Combo จะแรงและได้โบนัสเพิ่ม!"
+              >
+                🔗 Chain: {p.turnFlags.chain}
+              </span>
               <span className="pill">📚 {p.drawPile.length} | 🗑️ {p.discard.length}</span>
             </div>
           </div>

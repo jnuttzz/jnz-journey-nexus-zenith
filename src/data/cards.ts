@@ -139,7 +139,7 @@ export const CARDS: CardDef[] = [
   { id: 'R18', name: 'Combo Finisher', rarity: 'rare', kind: 'battle', arch: 'CMB', type: 'attack', ap: 2, price: 220, limit: 99, dmg: 12, bonusPerChain: 7, dmgType: 'PHY', desc: '⚙️ ทำดาเมจ 12 (+7 ต่อการ์ดทั้งหมดที่ใช้ไปแล้วในเทิร์นนี้)' },
 
   { id: 'R19', name: 'Spike Trap', rarity: 'rare', kind: 'battle', arch: 'PHY', type: 'counter', ap: 2, price: 200, limit: 99, trapId: 'spike', desc: 'หมอบ: เมื่อโดนโจมตี PHY สะท้อนดาเมจ 70% กลับใส่ศัตรู' },
-  { id: 'R20', name: 'Arcane Nullifier', rarity: 'rare', kind: 'battle', arch: 'MAG', type: 'counter', ap: 2, price: 205, limit: 99, trapId: 'nullify', desc: 'หมอบ: ยกเลิกการ์ด MAG ใบถัดไป และรับ +2 Aura เทิร์นหน้า' },
+  { id: 'R20', name: 'Arcane Nullifier', rarity: 'rare', kind: 'battle', arch: 'MAG', type: 'counter', ap: 2, price: 205, limit: 99, trapId: 'nullify', desc: 'วางกับดัก: เมื่อศัตรูใช้การ์ดเวท (MAG) ครั้งถัดไป จะยกเลิกผลทั้งหมดทันที และคุณได้ +2 Aura (AP) ในเทิร์นหน้า' },
   { id: 'R21', name: 'Combo Jammer', rarity: 'rare', kind: 'battle', arch: 'CMB', type: 'counter', ap: 1, price: 190, limit: 99, trapId: 'jammer', desc: 'หมอบ: เมื่อศัตรูใช้ใบที่ 3 ในเทิร์น ทำดาเมจ 18 และตัดจบเทิร์น!' },
   { id: 'R22', name: 'Aegis Barrier', rarity: 'rare', kind: 'battle', arch: 'UNI', type: 'defense', ap: 2, price: 180, limit: 99, shield: 24, draw: 1, desc: 'ได้รับ Shield 24 หน่วย และจั่วการ์ด 1 ใบ' },
   { id: 'R23', name: 'Runic Shell', rarity: 'rare', kind: 'battle', arch: 'UNI', type: 'defense', ap: 2, price: 185, limit: 99, ward: 24, cleanseOne: true, desc: '🛡️ ได้รับ Barrier 24 หน่วย และล้างสถานะผิดปกติ 1 อย่าง' },
