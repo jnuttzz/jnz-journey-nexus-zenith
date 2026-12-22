@@ -222,13 +222,19 @@ export function createInitialState(config: NewGameConfig = {}): GameState {
   return state;
 }
 
+import { sbScheduleSaveGame } from './userDb';
+
 function getSaveKey(userId?: string): string {
   return userId ? `${SAVE_KEY}_${userId.toLowerCase()}` : SAVE_KEY;
 }
 
 export function saveGameState(state: GameState, userId?: string): void {
   try {
-    localStorage.setItem(getSaveKey(userId), JSON.stringify(state));
+    const serialized = JSON.stringify(state);
+    localStorage.setItem(getSaveKey(userId), serialized);
+    if (userId) {
+      sbScheduleSaveGame(userId, JSON.parse(serialized));
+    }
   } catch {
     // ignore storage errors
   }
@@ -255,6 +261,9 @@ export function hasSavedGame(userId?: string): boolean {
 export function clearSavedGame(userId?: string): void {
   try {
     localStorage.removeItem(getSaveKey(userId));
+    if (userId) {
+      sbScheduleSaveGame(userId, null);
+    }
   } catch {
     // ignore
   }

@@ -4009,12 +4009,16 @@ html, body {
   }
 
   .binder-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: 270px 1fr !important;
+    gap: 12px;
   }
 }
 
 /* Mobile Phone (iOS & Android) */
 @media (max-width: 720px) {
+  .binder-grid {
+    grid-template-columns: 1fr !important;
+  }
   .top-hud {
     flex-wrap: wrap;
     gap: 5px;

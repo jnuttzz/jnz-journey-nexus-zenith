@@ -32,6 +32,7 @@ export interface UserProfile {
   presetDeck: string[]; // 1 custom starter deck preset (12 cards: 10 Common + 2 Rare)
   createdAt: number;
   stats?: UserStats;
+  saveData?: unknown | null;
 }
 
 export function getUserStats(user: UserProfile | null | undefined): UserStats {
@@ -181,6 +182,15 @@ export async function loginUserAsync(
     existing = { ...existing, passwordHash: upgradedHash };
     if (isSupabaseConfigured()) {
       void sbPatchUser(existing.userId, { password_hash: upgradedHash });
+    }
+  }
+
+  // Sync latest cloud save from Supabase into localStorage if available
+  if (existing.saveData && typeof existing.saveData === 'object') {
+    try {
+      localStorage.setItem(`greedbound_save_v1_${existing.userId.toLowerCase()}`, JSON.stringify(existing.saveData));
+    } catch {
+      // ignore storage errors
     }
   }
 

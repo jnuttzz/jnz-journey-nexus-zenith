@@ -128,6 +128,7 @@ interface SupabaseUserRow {
   avatar: string;
   preset_deck: string[];
   stats?: UserStats;
+  save_data?: unknown;
   created_at: number;
   updated_at?: number;
 }
@@ -164,6 +165,7 @@ function mapRowToProfile(row: SupabaseUserRow): UserProfile {
     avatar: row.avatar || '🧭',
     presetDeck: Array.isArray(row.preset_deck) ? row.preset_deck : [],
     stats: row.stats,
+    saveData: row.save_data ?? null,
     createdAt: Number(row.created_at) || Date.now(),
   };
 }
@@ -210,7 +212,7 @@ export async function sbInsertUser(profile: UserProfile): Promise<UserProfile> {
 
 export async function sbPatchUser(
   userId: string,
-  patch: Partial<{ password_hash: string; avatar: string; preset_deck: string[]; stats: UserStats }>
+  patch: Partial<{ password_hash: string; avatar: string; preset_deck: string[]; stats: UserStats; save_data: unknown }>
 ): Promise<void> {
   if (!isSupabaseConfigured()) return;
   const encoded = encodeURIComponent(userId.toLowerCase());
@@ -224,4 +226,24 @@ export async function sbPatchUser(
   }).catch(() => {
     // non-blocking background sync
   });
+}
+
+let cloudSaveTimer: number | null = null;
+export function sbScheduleSaveGame(userId: string, saveData: unknown | null): void {
+  if (!isSupabaseConfigured() || !userId) return;
+  if (cloudSaveTimer !== null) window.clearTimeout(cloudSaveTimer);
+  cloudSaveTimer = window.setTimeout(() => {
+    cloudSaveTimer = null;
+    void sbPatchUser(userId, { save_data: saveData });
+  }, saveData === null ? 50 : 900);
+}
+
+export async function sbFetchSaveGame(userId: string): Promise<unknown | null> {
+  if (!isSupabaseConfigured() || !userId) return null;
+  try {
+    const profile = await sbGetUser(userId);
+    return profile?.saveData ?? null;
+  } catch {
+    return null;
+  }
 }

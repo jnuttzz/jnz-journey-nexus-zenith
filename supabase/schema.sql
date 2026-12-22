@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS public.jnz_users (
   avatar TEXT NOT NULL DEFAULT '🧭',
   preset_deck JSONB NOT NULL DEFAULT '["C01","C07","C13","C16","C17","C23","C25","C28","C31","C19","R24","R28"]'::jsonb,
   stats JSONB NOT NULL DEFAULT '{"gamesPlayed":0,"wins":0,"demonKingKills":0,"battlesWon":0,"questsCompleted":0,"highestFame":0}'::jsonb,
+  save_data JSONB,
   created_at BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT,
   updated_at BIGINT NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT
 );
