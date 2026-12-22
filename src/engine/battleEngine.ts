@@ -64,7 +64,7 @@ function createFighter(cfg: { id: string; name: string; avatar: string; isHuman:
 function drawCards(fighter: FighterState, count: number): number {
   let magDrawn = 0;
   for (let i = 0; i < count; i++) {
-    if (fighter.hand.length >= 7) break;
+    if (fighter.hand.length >= 6) break;
     if (fighter.drawPile.length === 0) {
       if (fighter.discard.length === 0) break;
       fighter.drawPile = shuffle(fighter.discard);
@@ -634,12 +634,12 @@ function resolveCardEffects(battle: BattleState, side: 'player' | 'enemy', card:
   if (card.extraTurn) f.turnFlags.extraTurn = true;
   if (card.gainGoldBattle) f.goldEarned += card.gainGoldBattle;
 
-  if (card.stealCardTemp && opp.drawPile.length > 0 && f.hand.length < 7) {
+  if (card.stealCardTemp && opp.drawPile.length > 0 && f.hand.length < 6) {
     const stolen = opp.drawPile.pop()!;
     stolen.apMod = -1;
     f.hand.push(stolen);
   }
-  if (card.conjureEpic && f.hand.length < 7) {
+  if (card.conjureEpic && f.hand.length < 6) {
     const epics = CARDS.filter((c) => c.rarity === 'epic' && c.kind === 'battle');
     const pick = epics[Math.floor(Math.random() * epics.length)];
     f.hand.push({ id: pick.id, apMod: -((pick.ap ?? 1) - 1) });

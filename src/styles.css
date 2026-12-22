@@ -4654,3 +4654,40 @@ html, body {
     -webkit-overflow-scrolling: touch;
   }
 }
+
+/* ==================== 7. iPAD & TABLET BATTLE PHASE FIT (keeps END TURN visible!) ==================== */
+@media (max-width: 1180px), (max-height: 860px) {
+  .battle-modal-box {
+    max-height: 96dvh !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+    padding: 10px 14px !important;
+  }
+
+  .battle-arena {
+    gap: 8px !important;
+  }
+
+  .battle-modal-box .fighter-box {
+    padding: 8px 12px !important;
+  }
+
+  .battle-modal-box .enemy-cardback {
+    width: 52px;
+    height: 76px;
+  }
+
+  .battle-modal-box .battle-center {
+    padding: 6px 12px;
+    font-size: 13px;
+  }
+
+  .battle-modal-box .fanned-hand {
+    padding: 10px 4px 6px;
+  }
+
+  .battle-modal-box .battle-log-strip {
+    max-height: 54px;
+    padding: 4px 8px;
+  }
+}

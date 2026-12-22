@@ -535,7 +535,23 @@ export const BattleModal: React.FC<Props> = ({ battle, onlineLocalPlayerId, onUp
           {/* Header */}
           <div className="modal-header" style={{ marginBottom: 0, position: 'relative', zIndex: 3 }}>
             <div className="modal-title">
-              ⚔️ {isOnlinePvp ? `🌐 ONLINE PvP DUEL (${battle[battle.activeSide].name} กำลังเล่น)` : isHotseat ? `HOTSEAT PvP DUEL (${p.name} กำลังเล่น)` : battle.mode === 'boss' ? 'WORLD BOSS RAID' : battle.mode === 'pvp' ? 'PvP CARD DUEL' : 'ARCANE CARD ARENA'} — Turn {battle.turn}
+              ⚔️{' '}
+              {isOnlinePvp
+                ? `🌐 ONLINE HERO DUEL (${battle[battle.activeSide].name} กำลังเล่น)`
+                : isHotseat
+                ? `HOTSEAT HERO DUEL (${p.name} กำลังเล่น)`
+                : battle.mode === 'demon_king'
+                ? 'DEMON KING RAID'
+                : battle.mode === 'boss'
+                ? 'WORLD BOSS RAID'
+                : battle.mode === 'meteor'
+                ? 'METEOR GUARDIAN RAID'
+                : battle.enemy.name.includes('(Arena)') || battle.enemy.id === 'arena_champ'
+                ? 'ARENA DUEL'
+                : battle.mode === 'pvp'
+                ? 'HERO DUEL (PvP)'
+                : 'MONSTER BATTLE'}{' '}
+              — Turn {battle.turn}
               {battle.maxTurns < 99 ? `/${battle.maxTurns}` : ''}
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
