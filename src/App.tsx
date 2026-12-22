@@ -25,7 +25,7 @@ import {
 import { evaluateQuestSteps, getCityQuest, getSecretQuestById, isCityQuestDiscovered, rollSecretNpcQuest } from './data/quests';
 import { CITIES, getMonsterForZone, MONSTERS, MYSTERY_EVENTS, NODE_MAP, WORLD_BOSS, ZONE_MAP } from './data/world';
 import { runAiTurn } from './engine/aiController';
-import { createBattle } from './engine/battleEngine';
+import { chooseNextEnemyBattleCardIndex, createBattle, endBattleTurn, playBattleCard } from './engine/battleEngine';
 import {
   acceptQuest,
   acceptSecretQuest,
@@ -4556,12 +4556,73 @@ export function App() {
         const resolveAiMatch = () => {
           if (!p1 || !p2 || !curMatch) return;
           sfx.playFanfare();
-          const score1 = p1.hp + p1.battleDeck.length * 3 + Math.random() * 55;
-          const score2 = p2.hp + p2.battleDeck.length * 3 + Math.random() * 55;
-          const winner = score1 >= score2 ? p1 : p2;
-          const loser = score1 >= score2 ? p2 : p1;
+          // Simulate a REAL headless card-by-card duel using actual decks, HP, passives & Shield/Barrier caps!
+          const diff = state.aiDifficulty ?? 'normal';
+          const simBattle = createBattle({
+            mode: 'pvp',
+            player: p1,
+            maxTurns: 25,
+            enemyConfig: {
+              id: p2.id,
+              name: `${p2.name} (Arena)`,
+              avatar: p2.avatar,
+              hp: Math.max(1, p2.hp),
+              maxHp: p2.maxHp,
+              deck: p2.battleDeck,
+              playerId: p2.id,
+              isHuman: false,
+              startAura: diff === 'easy' ? 2 : diff === 'hard' ? 4 : 3,
+              maxAuraCap: diff === 'easy' ? 3 : diff === 'hard' ? 5 : 4,
+              maxCardsPerTurn: diff === 'easy' ? 2 : diff === 'hard' ? 4 : 3,
+            },
+          });
+
+          let safetySteps = 0;
+          while (!simBattle.finished && safetySteps < 200) {
+            safetySteps++;
+            const side = simBattle.activeSide;
+            let cardsPlayedThisTurn = 0;
+            const maxCards = 3;
+            while (!simBattle.finished && simBattle.activeSide === side && cardsPlayedThisTurn < maxCards) {
+              let pickIdx = -1;
+              if (side === 'enemy') {
+                pickIdx = chooseNextEnemyBattleCardIndex(simBattle);
+              } else {
+                const f = simBattle.player;
+                pickIdx = f.hand.findIndex((h) => {
+                  const c = getCard(h.id);
+                  return c && c.kind === 'battle' && (c.ap ?? 0) <= f.aura;
+                });
+              }
+              if (pickIdx < 0) break;
+              playBattleCard(simBattle, side, pickIdx);
+              cardsPlayedThisTurn++;
+            }
+            if (!simBattle.finished) {
+              endBattleTurn(simBattle);
+            }
+          }
+
+          // Determine true winner & loser (fallback to % HP remaining only if turn safety cap hit)
+          const p1Pct = simBattle.player.hp / Math.max(1, simBattle.player.maxHp);
+          const p2Pct = simBattle.enemy.hp / Math.max(1, simBattle.enemy.maxHp);
+          const p1Won =
+            simBattle.winner === 'player'
+              ? true
+              : simBattle.winner === 'enemy'
+              ? false
+              : p1Pct >= p2Pct;
+
+          const winner = p1Won ? p1 : p2;
+          const loser = p1Won ? p2 : p1;
+          const winnerHpLeft = Math.max(1, Math.round(p1Won ? simBattle.player.hp : simBattle.enemy.hp));
+          const turnsFought = simBattle.turn;
+
+          // Apply REAL battle results: winner keeps remaining HP, loser goes to Church (KO 1–4 turns)!
+          winner.hp = winnerHpLeft;
           winner.stats.battlesWon += 1;
           winner.stats.pvpWon += 1;
+          sendPlayerToChurch(state, loser, `พ่ายแพ้ให้ ${winner.name} ในศึก Grand Arena`);
 
           const nextMatches = arenaTournament.matches.map((m) => ({ ...m }));
           nextMatches[arenaTournament.currentMatchIdx].winnerId = winner.id;
@@ -4571,7 +4632,11 @@ export function App() {
             const finalM = nextMatches[nextMatches.length - 1];
             if (!finalM.p1Id) finalM.p1Id = winner.id;
             else if (!finalM.p2Id) finalM.p2Id = winner.id;
-            logEvent(state, `🏟️ [Arena Tournament] ${winner.name} ชนะ ${loser.name} ผ่านเข้ารอบชิงชนะเลิศ!`, 'gold');
+            logEvent(
+              state,
+              `🏟️ [Arena · ${turnsFought} เทิร์น] ${winner.name} (เหลือ ${winnerHpLeft}/${winner.maxHp} HP) ชนะ ${loser.name} ผ่านเข้ารอบชิง! (${loser.name} ถูกส่งพักฟื้นที่โบสถ์)`,
+              'gold'
+            );
             setArenaTournament({
               ...arenaTournament,
               matches: nextMatches,
@@ -4586,13 +4651,11 @@ export function App() {
           const champFame = 120;
           winner.gold += champGold;
           awardFame(state, winner, champFame, 'คว้าแชมป์อันดับ 1 Grand Arena Tournament!');
-          state.players.forEach((pl) => {
-            if (pl.id !== winner.id) {
-              pl.gold += 40;
-              pl.hp = Math.max(50, Math.round(pl.maxHp * 0.6));
-            }
-          });
-          logEvent(state, `🏆 [GRAND ARENA CHAMPION #1] ${winner.name} ชนะรอบชิงเหนือ ${loser.name} คว้าแชมป์ลานประลอง!`, 'gold');
+          logEvent(
+            state,
+            `🏆 [GRAND ARENA CHAMPION #1 · ${turnsFought} เทิร์น] ${winner.name} (เหลือ ${winnerHpLeft}/${winner.maxHp} HP) โค่น ${loser.name} คว้า +${champGold} G และ +${champFame} Fame! (${loser.name} ถูกส่งพักฟื้นที่โบสถ์)`,
+            'gold'
+          );
           setArenaTournament(null);
           setModal({
             type: 'arena_result',
@@ -4601,7 +4664,7 @@ export function App() {
             championAvatar: winner.avatar,
             opponentName: loser.name,
             opponentAvatar: loser.avatar,
-            gold: 40,
+            gold: 0,
             fame: 0,
             fromScroll: arenaTournament.fromScroll,
           });
