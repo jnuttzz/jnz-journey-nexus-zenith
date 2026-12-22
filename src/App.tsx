@@ -3832,7 +3832,7 @@ export function App() {
                         sfx.playHeal(true);
                         human.buffs.battleBonusAura += 2;
                         human.hp = Math.min(human.maxHp, human.hp + 25);
-                        awardFame(state, human, 45, 'อีเวนต์พรแห่งนักพยากรณ์');
+                        awardFame(state, human, 15, 'อีเวนต์พรแห่งนักพยากรณ์');
                         logEvent(state, `⚡ [NPC Buff] คุณรับพรแห่งออร่า: +25 HP และศึกหน้าเริ่มพร้อม +2 Aura!`, 'gold');
                         setModal(null);
                         finishHumanTurn();
@@ -3846,7 +3846,7 @@ export function App() {
                         sfx.playShield();
                         human.buffs.battleShield += 30;
                         human.buffs.battleWard += 25;
-                        awardFame(state, human, 45, 'อีเวนต์พรแห่งเกราะศักดิ์สิทธิ์');
+                        awardFame(state, human, 15, 'อีเวนต์พรแห่งเกราะศักดิ์สิทธิ์');
                         logEvent(state, `🛡️ [NPC Buff] คุณรับพรแห่งเกราะศักดิ์สิทธิ์: ศึกหน้าเริ่มพร้อม +30 Shield & +25 Barrier!`, 'gold');
                         setModal(null);
                         finishHumanTurn();
@@ -3860,7 +3860,7 @@ export function App() {
                         sfx.playHeal(true);
                         human.buffs.diceBonus += 4;
                         human.hp = human.maxHp;
-                        awardFame(state, human, 45, 'อีเวนต์พรแห่งสายลม');
+                        awardFame(state, human, 15, 'อีเวนต์พรแห่งสายลม');
                         logEvent(state, `🥾 [NPC Buff] คุณรับพรแห่งสายลม: ฟื้น HP เต็ม 100% & เทิร์นหน้าทอยลูกเต๋า +4 ก้าว!`, 'gold');
                         setModal(null);
                         finishHumanTurn();
@@ -4019,13 +4019,13 @@ export function App() {
           state.cardRemaining[cityQuest!.rewardCardId] > 0;
 
         const giftLabelByCity: Record<string, string> = {
-          port_dawn: '🎁 รับเสบียงเรือจากกัปตัน (+80 G & เทิร์นหน้าเดิน +2 ก้าว · +35 Fame)',
-          ironforge: '🎁 รับการตีเสริมเกราะจากโบริน (+22 Shield ศึกหน้า & +15 HP · +35 Fame)',
-          obsidian: '🎁 รับการฝึกเพลิงจากเคด (+1 Aura & +15 Shield ศึกหน้า · +40 Fame)',
-          frostspire: '🎁 รับพรน้ำแข็งจากเอไลน์ (+22 Barrier & +1 Aura ศึกหน้า · +35 Fame)',
-          lunaris: '🎁 รับพรจันทราจากเซเลน่า (+18 Barrier & เปิดเบาะแสผนึก 1 ข้อ · +45 Fame)',
-          mirage: '🎁 รับหีบของขวัญจากซาฮีร์ (+100 G หรือการ์ดสุ่ม · +35 Fame)',
-          coral_haven: '🎁 รับยาสมุนไพรทะเลจากเมลิน่า (ฟื้น HP เต็ม 100% & +60 G · +35 Fame)',
+          port_dawn: '🎁 รับเสบียงเรือจากกัปตัน (+80 G & เทิร์นหน้าเดิน +2 ก้าว · +15 Fame)',
+          ironforge: '🎁 รับการตีเสริมเกราะจากโบริน (+22 Shield ศึกหน้า & +15 HP · +15 Fame)',
+          obsidian: '🎁 รับการฝึกเพลิงจากเคด (+1 Aura & +15 Shield ศึกหน้า · +15 Fame)',
+          frostspire: '🎁 รับพรน้ำแข็งจากเอไลน์ (+22 Barrier & +1 Aura ศึกหน้า · +15 Fame)',
+          lunaris: '🎁 รับพรจันทราจากเซเลน่า (+18 Barrier & เปิดเบาะแสผนึก 1 ข้อ · +20 Fame)',
+          mirage: '🎁 รับหีบของขวัญจากซาฮีร์ (+100 G หรือการ์ดสุ่ม · +15 Fame)',
+          coral_haven: '🎁 รับยาสมุนไพรทะเลจากเมลิน่า (ฟื้น HP เต็ม 100% & +60 G · +15 Fame)',
         };
 
         return (
@@ -4097,13 +4097,13 @@ export function App() {
                           human.hp = human.maxHp;
                           human.gold += 60;
                         }
-                        awardFame(state, human, modal.cityId === 'lunaris' ? 45 : 35, `ช่วยเหลือ/รับพรจาก ${npc.name}`);
+                        awardFame(state, human, modal.cityId === 'lunaris' ? 20 : 15, `ช่วยเหลือ/รับพรจาก ${npc.name}`);
                         logEvent(state, `🎁 ${npc.name} มอบของขวัญและพรพิเศษให้คุณกลางทาง!`, 'gold');
                         setModal(null);
                         finishHumanTurn();
                       }}
                     >
-                      {giftLabelByCity[modal.cityId] ?? '🎁 รับของขวัญและบัฟจาก NPC (+35 Fame)'}
+                      {giftLabelByCity[modal.cityId] ?? '🎁 รับของขวัญและบัฟจาก NPC (+15 Fame)'}
                     </button>
 
                     <button
