@@ -229,13 +229,44 @@ export async function sbPatchUser(
 }
 
 let cloudSaveTimer: number | null = null;
+let pendingCloudSave: { userId: string; saveData: unknown | null } | null = null;
+
+export function sbFlushPendingSaveGame(): void {
+  if (!pendingCloudSave || !isSupabaseConfigured()) return;
+  if (cloudSaveTimer !== null) {
+    window.clearTimeout(cloudSaveTimer);
+    cloudSaveTimer = null;
+  }
+  const { userId, saveData } = pendingCloudSave;
+  pendingCloudSave = null;
+  void sbPatchUser(userId, { save_data: saveData });
+}
+
+export function sbFlushSaveGame(userId: string, saveData: unknown | null): void {
+  if (!isSupabaseConfigured() || !userId) return;
+  if (cloudSaveTimer !== null) {
+    window.clearTimeout(cloudSaveTimer);
+    cloudSaveTimer = null;
+  }
+  pendingCloudSave = null;
+  void sbPatchUser(userId, { save_data: saveData });
+}
+
 export function sbScheduleSaveGame(userId: string, saveData: unknown | null): void {
   if (!isSupabaseConfigured() || !userId) return;
+  pendingCloudSave = { userId, saveData };
   if (cloudSaveTimer !== null) window.clearTimeout(cloudSaveTimer);
   cloudSaveTimer = window.setTimeout(() => {
-    cloudSaveTimer = null;
-    void sbPatchUser(userId, { save_data: saveData });
-  }, saveData === null ? 50 : 900);
+    sbFlushPendingSaveGame();
+  }, saveData === null ? 50 : 350);
+}
+
+// Flush pending cloud save immediately when iPad Safari / mobile suspends or closes the tab!
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => sbFlushPendingSaveGame());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') sbFlushPendingSaveGame();
+  });
 }
 
 export async function sbFetchSaveGame(userId: string): Promise<unknown | null> {

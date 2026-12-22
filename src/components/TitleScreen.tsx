@@ -13,6 +13,7 @@ import {
   OnlineRoomSnapshot,
   OnlineSessionInfo,
 } from '../engine/onlineSync';
+import { sbFetchSaveGame } from '../engine/userDb';
 import {
   getCurrentSessionUser,
   getDbMode,
@@ -98,8 +99,27 @@ export const TitleScreen: React.FC<Props> = ({ onStartNew, onContinue, onStartOn
   const [onlineFillAi, setOnlineFillAi] = useState(true);
   const [hoveredHeroId, setHoveredHeroId] = useState<string | null>(null);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [, setCloudSyncTick] = useState(0);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
   const { t, bi } = useI18n();
+
+  // Always check Supabase for the latest cloud save when logged in (even without logging out!)
+  useEffect(() => {
+    if (!user?.userId) return;
+    let cancelled = false;
+    void sbFetchSaveGame(user.userId).then((cloudSave) => {
+      if (cancelled || !cloudSave || typeof cloudSave !== 'object') return;
+      try {
+        localStorage.setItem(`greedbound_save_v1_${user.userId.toLowerCase()}`, JSON.stringify(cloudSave));
+        setCloudSyncTick((n) => n + 1);
+      } catch {
+        // ignore storage errors
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.userId]);
 
   useEffect(() => {
     const offLobby = onlineManager.onLobbyUpdate((snap) => setOnlineRoom(snap));

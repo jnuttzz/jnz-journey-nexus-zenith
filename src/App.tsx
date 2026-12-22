@@ -67,6 +67,7 @@ import {
 } from './engine/gameState';
 import { getCurrentSessionUser, recordUserStat } from './engine/userStore';
 import { clearLastOnlineSession, formatRoomCode, onlineManager, OnlineSessionInfo } from './engine/onlineSync';
+import { sbFetchSaveGame, sbFlushSaveGame } from './engine/userDb';
 import { LanguageSwitcher, useI18n } from './i18n/i18n';
 import { BattleState, GameState, PlayerState } from './types/game';
 
@@ -342,13 +343,25 @@ export function App() {
     }
   };
 
-  const handleContinue = (userId: string) => {
+  const handleContinue = async (userId: string) => {
     setOnlineSession(null);
     onlineManager.leaveRoom();
     if (aiTimerRef.current) window.clearTimeout(aiTimerRef.current);
     aiTimerRef.current = null;
     aiRunningRef.current = false;
-    const loaded = loadGameState(userId);
+    // Always pull the latest Cloud Save from Supabase first so iPad <-> PC stay in sync!
+    const cloudSave = await sbFetchSaveGame(userId);
+    let loaded: GameState | null = null;
+    if (cloudSave && typeof cloudSave === 'object') {
+      loaded = cloudSave as GameState;
+      try {
+        localStorage.setItem(`greedbound_save_v1_${userId.toLowerCase()}`, JSON.stringify(loaded));
+      } catch {
+        // ignore storage errors
+      }
+    } else {
+      loaded = loadGameState(userId);
+    }
     if (!loaded) return;
     // Sanitize nodeIds in case save was from an older map layout
     loaded.players.forEach((p) => {
@@ -1809,6 +1822,7 @@ export function App() {
                 setOnlineSession(null);
               } else {
                 saveGameState(state, activeUserId);
+                if (activeUserId) sbFlushSaveGame(activeUserId, state);
               }
               setScreen('title');
             }}
