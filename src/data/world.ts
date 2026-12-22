@@ -271,7 +271,6 @@ const ZONE_BLUEPRINTS: ZoneBlueprint[] = [
     ],
     roads: [
       { from: 'ch_obsidian', to: 'zo_q1', waypoints: [[512, 515], [568, 560]] },
-      { from: 'obsidian', to: 'b_obs_iron', waypoints: [[235, 558], [158, 595]] },
       { from: 'zo_q1', to: 'b_obs_iron', waypoints: [[515, 655], [415, 682], [315, 682], [215, 645]] },
       { from: 'zo_q1', to: 'zo_cf', waypoints: [[685, 555], [732, 495]] },
       { from: 'zo_cf', to: 'zo_m1', waypoints: [[805, 448]] },

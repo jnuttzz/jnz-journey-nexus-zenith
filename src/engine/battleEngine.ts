@@ -2,6 +2,21 @@ import { CARDS, getCard } from '../data/cards';
 import { CardAffinityStatus, getHeroByAvatarOrId, getHeroCardAffinity } from '../data/characters';
 import { BattleState, CardDef, FighterState, FighterTurnFlags, PlayerState } from '../types/game';
 
+export const MAX_SHIELD = 50;
+export const MAX_BARRIER = 50;
+
+function addShield(f: FighterState, amt: number): number {
+  const before = f.shield;
+  f.shield = Math.min(MAX_SHIELD, f.shield + amt);
+  return f.shield - before;
+}
+
+function addBarrier(f: FighterState, amt: number): number {
+  const before = f.ward;
+  f.ward = Math.min(MAX_BARRIER, f.ward + amt);
+  return f.ward - before;
+}
+
 let popupCounter = 1;
 
 function shuffle<T>(arr: T[]): T[] {
@@ -166,8 +181,8 @@ export function createBattle(opts: {
 
   // Apply JNZ Hero Passive Skills at battle start!
   const pHero = getHeroByAvatarOrId(opts.player.avatar);
-  if (pHero.battleStartShield) f1.shield += pHero.battleStartShield;
-  if (pHero.battleStartWard) f1.ward += pHero.battleStartWard;
+  if (pHero.battleStartShield) addShield(f1, pHero.battleStartShield);
+  if (pHero.battleStartWard) addBarrier(f1, pHero.battleStartWard);
   if (pHero.battleStartAuraBonus) f1.aura += pHero.battleStartAuraBonus;
 
   // Apply Equipped Passive Cards (ONLY cards currently equipped in battleDeck!)
@@ -176,18 +191,18 @@ export function createBattle(opts: {
     fighter.equippedPassives = passives;
     passives.forEach((pid) => {
       if (pid === 'U01') {
-        fighter.shield += 8;
+        addShield(fighter, 8);
         battle.logs.push(`🧭 [Passive: Dawn Compass] ${fighter.name} เริ่มศึกพร้อม +8 Shield!`);
       } else if (pid === 'U04') {
         fighter.aura += 1;
         battle.logs.push(`👑 [Passive: Crown of Aether] ${fighter.name} เริ่มศึกพร้อม +1 Aura!`);
       } else if (pid === 'U07') {
         fighter.hp = Math.min(fighter.maxHp, fighter.hp + 10);
-        fighter.ward += 6;
+        addBarrier(fighter, 6);
         battle.logs.push(`🏮 [Passive: Wayfarer's Lantern] ${fighter.name} ฟื้น +10 HP & +6 Barrier!`);
       } else if (pid === 'L04') {
-        fighter.shield += 10;
-        fighter.ward += 10;
+        addShield(fighter, 10);
+        addBarrier(fighter, 10);
         battle.logs.push(`⚖️ [Passive: Ruler's Decree] ${fighter.name} เริ่มศึกพร้อม +10 Shield & +10 Barrier!`);
       }
     });
@@ -197,18 +212,18 @@ export function createBattle(opts: {
 
   if (opts.mode === 'pvp' && opts.enemyConfig.avatar) {
     const eHero = getHeroByAvatarOrId(opts.enemyConfig.avatar);
-    if (eHero.battleStartShield) f2.shield += eHero.battleStartShield;
-    if (eHero.battleStartWard) f2.ward += eHero.battleStartWard;
+    if (eHero.battleStartShield) addShield(f2, eHero.battleStartShield);
+    if (eHero.battleStartWard) addBarrier(f2, eHero.battleStartWard);
     if (eHero.battleStartAuraBonus) f2.aura += eHero.battleStartAuraBonus;
     applyEquippedPassiveCards(f2, opts.enemyConfig.deck);
   }
 
   if (opts.player.buffs.battleShield > 0) {
-    f1.shield += opts.player.buffs.battleShield;
+    addShield(f1, opts.player.buffs.battleShield);
     opts.player.buffs.battleShield = 0;
   }
   if (opts.player.buffs.battleWard > 0) {
-    f1.ward += opts.player.buffs.battleWard;
+    addBarrier(f1, opts.player.buffs.battleWard);
     opts.player.buffs.battleWard = 0;
   }
   if (opts.player.buffs.battleBonusAura > 0) {
@@ -367,8 +382,8 @@ function applyDamage(
         const reactCard = getCard(t.trapId.replace('react_', ''));
         if (reactCard) {
           defender.traps.splice(i, 1);
-          if (reactCard.shield) defender.shield += reactCard.shield;
-          if (reactCard.ward) defender.ward += reactCard.ward;
+          if (reactCard.shield) addShield(defender, reactCard.shield);
+          if (reactCard.ward) addBarrier(defender, reactCard.ward);
           if (reactCard.draw) drawCards(defender, reactCard.draw);
           if (reactCard.counterDmg) {
             attacker.hp = Math.max(0, attacker.hp - reactCard.counterDmg);
@@ -497,8 +512,8 @@ function resolveCardEffects(battle: BattleState, side: 'player' | 'enemy', card:
   }
 
   if (card.stealDefenses && (opp.shield > 0 || opp.ward > 0)) {
-    f.shield += opp.shield;
-    f.ward += opp.ward;
+    addShield(f, opp.shield);
+    addBarrier(f, opp.ward);
     opp.shield = 0;
     opp.ward = 0;
     pushPopup(battle, side, '🌑 STOLE DEF!', '#F97316');
@@ -547,13 +562,13 @@ function resolveCardEffects(battle: BattleState, side: 'player' | 'enemy', card:
 
   if (card.shield) {
     const amt = Math.round(card.shield * multiplier);
-    f.shield += amt;
-    pushPopup(battle, side, `+${amt} SHIELD`, '#CBD5E1');
+    const gained = addShield(f, amt);
+    pushPopup(battle, side, gained > 0 ? `+${gained} SHIELD` : `SHIELD MAX (${MAX_SHIELD})`, '#CBD5E1');
   }
   if (card.ward) {
     const amt = Math.round(card.ward * multiplier);
-    f.ward += amt;
-    pushPopup(battle, side, `+${amt} BARRIER`, '#38BDF8');
+    const gained = addBarrier(f, amt);
+    pushPopup(battle, side, gained > 0 ? `+${gained} BARRIER` : `BARRIER MAX (${MAX_BARRIER})`, '#38BDF8');
   }
   if (card.swapDefenses) {
     const tmp = f.shield;
@@ -614,7 +629,7 @@ function resolveCardEffects(battle: BattleState, side: 'player' | 'enemy', card:
   }
   if (card.draw) {
     const magDrawn = drawCards(f, card.draw);
-    if (card.wardOnMagDraw && magDrawn > 0) f.ward += card.wardOnMagDraw;
+    if (card.wardOnMagDraw && magDrawn > 0) addBarrier(f, card.wardOnMagDraw);
   }
   if (card.gainAura) f.aura += card.gainAura;
   if (card.permMaxAura) {
@@ -875,12 +890,12 @@ export function applyHandReaction(
 
   // 1. Immediate Guard / Heal / Draw / Reflect bonuses
   if (card.shield) {
-    def.shield += card.shield;
-    pushPopup(battle, defenderSide, `+${card.shield} SHIELD`, '#CBD5E1');
+    const gained = addShield(def, card.shield);
+    pushPopup(battle, defenderSide, gained > 0 ? `+${gained} SHIELD` : `SHIELD MAX (${MAX_SHIELD})`, '#CBD5E1');
   }
   if (card.ward) {
-    def.ward += card.ward;
-    pushPopup(battle, defenderSide, `+${card.ward} BARRIER`, '#38BDF8');
+    const gained = addBarrier(def, card.ward);
+    pushPopup(battle, defenderSide, gained > 0 ? `+${gained} BARRIER` : `BARRIER MAX (${MAX_BARRIER})`, '#38BDF8');
   }
   if (card.heal) {
     def.hp = Math.min(def.maxHp, def.hp + card.heal);
