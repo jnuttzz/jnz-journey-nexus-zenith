@@ -71,7 +71,7 @@ export function getAvatarSprite(emoji: string): string {
 export function getHeroPoseSprite(avatarOrId: string, pose: HeroPose = 'idle'): string {
   const heroId = HERO_ID_BY_AVATAR[avatarOrId];
   if (heroId) {
-    return `/assets/heroes/sprites/${heroId}_${pose}.png`;
+    return `/assets/heroes/sprites/${heroId}_${pose}.png?v=2`;
   }
   return getAvatarSprite(avatarOrId);
 }
