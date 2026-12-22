@@ -4657,6 +4657,21 @@ html, body {
   .cam-controls {
     -webkit-overflow-scrolling: touch;
   }
+
+  /* Disable sticky PC hover card pop-up animation on iPad / iPhone / touch devices */
+  .fan-slot,
+  .fan-slot:hover,
+  .game-card,
+  .game-card:hover,
+  .game-card.playable:hover {
+    transform: none !important;
+    transition: none !important;
+    z-index: auto !important;
+  }
+
+  .fanned-hand {
+    gap: 8px !important;
+  }
 }
 
 /* Always allow smooth scrollbar dragging inside desktop battle modal too */

@@ -110,6 +110,8 @@ export const BattleModal: React.FC<Props> = ({ battle, onlineLocalPlayerId, onUp
   const isMyTurn = isOnlinePvp ? battle.activeSide === myOnlineSide : !isHotseat ? battle.activeSide === 'player' : true;
   const p = battle[actorSide];
   const e = battle[oppSide];
+  const stripParens = (name: string) => name.replace(/\s*\([^)]*\)/g, '').trim() || name;
+  const eDisplayName = stripParens(e.name);
   const eHpPct = Math.round((e.hp / e.maxHp) * 100);
   const pHpPct = Math.round((p.hp / p.maxHp) * 100);
   const eShieldPct = Math.min(100, Math.round((e.shield / 50) * 100));
@@ -594,7 +596,7 @@ export const BattleModal: React.FC<Props> = ({ battle, onlineLocalPlayerId, onUp
               </div>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-                  <strong style={{ fontSize: 17, color: '#fca5a5' }}>{e.name}</strong>
+                  <strong style={{ fontSize: 17, color: '#fca5a5' }}>{eDisplayName}</strong>
                   {battle.enemyTier && (
                     <span
                       className="pill"
