@@ -1,6 +1,45 @@
 import { CARDS, getCard } from '../data/cards';
 import { CardAffinityStatus, getHeroByAvatarOrId, getHeroCardAffinity } from '../data/characters';
-import { BattleState, CardDef, FighterState, FighterTurnFlags, PlayerState } from '../types/game';
+import { BattleState, CardDef, FighterState, FighterTurnFlags, PlayerState, SavedFighterSnapshot } from '../types/game';
+
+export function snapshotFighter(f: FighterState): SavedFighterSnapshot {
+  return {
+    hp: f.hp,
+    shield: f.shield,
+    ward: f.ward,
+    aura: f.aura,
+    maxAura: f.maxAura,
+    baseMaxAuraCap: f.baseMaxAuraCap,
+    hand: f.hand.map((c) => ({ ...c })),
+    drawPile: f.drawPile.map((c) => ({ ...c })),
+    discard: f.discard.map((c) => ({ ...c })),
+    traps: f.traps.map((t) => ({ ...t })),
+    status: { ...f.status },
+    usedMagicPrevTurn: f.usedMagicPrevTurn,
+    nextTurnAuraDelta: f.nextTurnAuraDelta,
+    equippedPassives: f.equippedPassives ? [...f.equippedPassives] : undefined,
+  };
+}
+
+function restoreFighterSnapshot(f: FighterState, snap: SavedFighterSnapshot): void {
+  f.shield = Math.min(MAX_SHIELD, Math.max(0, snap.shield));
+  f.ward = Math.min(MAX_BARRIER, Math.max(0, snap.ward));
+  f.baseMaxAuraCap = snap.baseMaxAuraCap;
+  f.maxAura = Math.min(snap.baseMaxAuraCap, Math.max(1, snap.maxAura));
+  f.aura = Math.max(0, Math.min(f.maxAura, snap.maxAura + (snap.nextTurnAuraDelta || 0)));
+  f.hand = snap.hand.map((c) => ({ ...c }));
+  f.drawPile = snap.drawPile.map((c) => ({ ...c }));
+  f.discard = snap.discard.map((c) => ({ ...c }));
+  f.traps = snap.traps.map((t) => ({ ...t }));
+  f.status = { ...snap.status };
+  f.usedMagicPrevTurn = snap.usedMagicPrevTurn;
+  f.usedMagicThisTurn = false;
+  f.nextTurnAuraDelta = 0;
+  f.turnFlags = resetTurnFlags();
+  if (snap.equippedPassives) {
+    f.equippedPassives = [...snap.equippedPassives];
+  }
+}
 
 export const MAX_SHIELD = 50;
 export const MAX_BARRIER = 50;
@@ -120,6 +159,8 @@ export function createBattle(opts: {
   };
   maxTurns?: number;
   aiDifficulty?: 'easy' | 'normal' | 'hard';
+  resumePlayerSnapshot?: SavedFighterSnapshot;
+  resumeEnemySnapshot?: SavedFighterSnapshot;
 }): BattleState {
   const f1 = createFighter({
     id: opts.player.id,
@@ -175,6 +216,19 @@ export function createBattle(opts: {
     f2.aura = 2;
     f2.maxAura = 2;
     f2.baseMaxAuraCap = 3;
+  }
+
+  if (opts.resumePlayerSnapshot && opts.resumeEnemySnapshot) {
+    restoreFighterSnapshot(f1, opts.resumePlayerSnapshot);
+    restoreFighterSnapshot(f2, opts.resumeEnemySnapshot);
+    // Sync current board HP in case player healed/took damage while waiting
+    f1.hp = Math.max(1, Math.min(f1.maxHp, opts.player.hp));
+    f2.hp = Math.max(1, Math.min(f2.maxHp, opts.enemyConfig.hp));
+    battle.lastActionText = isHotseatPvp
+      ? `🔄 กลับมาสู้ต่อ! ${f1.name} VS ${f2.name} — เริ่มด้วยการ์ดล่าสุดบนมือ!`
+      : `🔄 กลับมาสู้ต่อกับ ${f2.name}! (คงการ์ดล่าสุด, Shield, Barrier และสถานะเดิมไว้)`;
+    battle.logs.push(`🔄 กลับมาต่อสู้ต่อจากที่ค้างไว้ — คงการ์ดล่าสุดบนมือของทั้งสองฝั่ง!`);
+    return battle;
   }
 
   drawCards(f1, 4);

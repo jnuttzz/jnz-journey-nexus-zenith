@@ -182,6 +182,23 @@ export interface PlayerBuffs {
   battleStartPoison: number;
 }
 
+export interface SavedFighterSnapshot {
+  hp: number;
+  shield: number;
+  ward: number;
+  aura: number;
+  maxAura: number;
+  baseMaxAuraCap: number;
+  hand: HandCardInstance[];
+  drawPile: HandCardInstance[];
+  discard: HandCardInstance[];
+  traps: { trapId: string; name: string }[];
+  status: FighterStatus;
+  usedMagicPrevTurn: boolean;
+  nextTurnAuraDelta: number;
+  equippedPassives?: string[];
+}
+
 export interface EngagedMonsterBattle {
   nodeId: string;
   monsterId: string;
@@ -194,6 +211,15 @@ export interface EngagedMonsterBattle {
   monsterDeck: string[];
   maxCardsPerTurn?: number;
   roundsElapsed: number;
+  playerSnapshot?: SavedFighterSnapshot;
+  enemySnapshot?: SavedFighterSnapshot;
+}
+
+export interface EngagedPvpBattle {
+  opponentId: string;
+  nodeId: string;
+  roundsElapsed: number;
+  fighters?: Record<string, SavedFighterSnapshot>;
 }
 
 export interface QuestProgressBaseline {
@@ -236,7 +262,7 @@ export interface PlayerState {
   rerolledCityTurn: boolean;
   shopRerollCount?: number;
   engagedBattle?: EngagedMonsterBattle | null;
-  engagedPvp?: { opponentId: string; nodeId: string; roundsElapsed: number } | null;
+  engagedPvp?: EngagedPvpBattle | null;
 }
 
 export interface ActiveServerEvent {

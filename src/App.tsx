@@ -25,7 +25,7 @@ import {
 import { evaluateQuestSteps, getCityQuest, getSecretQuestById, isCityQuestDiscovered, rollSecretNpcQuest } from './data/quests';
 import { CITIES, getMonsterForZone, MONSTERS, MYSTERY_EVENTS, NODE_MAP, WORLD_BOSS, ZONE_MAP } from './data/world';
 import { runAiTurn } from './engine/aiController';
-import { chooseNextEnemyBattleCardIndex, createBattle, endBattleTurn, playBattleCard } from './engine/battleEngine';
+import { chooseNextEnemyBattleCardIndex, createBattle, endBattleTurn, playBattleCard, snapshotFighter } from './engine/battleEngine';
 import {
   acceptQuest,
   acceptSecretQuest,
@@ -431,6 +431,9 @@ export function App() {
         mode: 'pve',
         player: activeP,
         maxTurns: 3,
+        aiDifficulty: state.aiDifficulty ?? 'normal',
+        resumePlayerSnapshot: eb.playerSnapshot,
+        resumeEnemySnapshot: eb.enemySnapshot,
         enemyConfig: {
           id: eb.monsterId,
           name: eb.monsterName,
@@ -477,6 +480,9 @@ export function App() {
         mode: 'pvp',
         player: activeP,
         maxTurns: 3,
+        aiDifficulty: state.aiDifficulty ?? 'normal',
+        resumePlayerSnapshot: ep.fighters?.[activeP.id],
+        resumeEnemySnapshot: ep.fighters?.[opp.id],
         enemyConfig: {
           id: opp.id,
           name: opp.name,
@@ -1571,16 +1577,20 @@ export function App() {
         if (opp) {
           opp.hp = Math.max(1, battle.enemy.hp);
           const nextRound = (human.engagedPvp?.roundsElapsed ?? 0) + 1;
-          human.engagedPvp = { opponentId: opp.id, nodeId: human.nodeId, roundsElapsed: nextRound };
-          opp.engagedPvp = { opponentId: human.id, nodeId: opp.nodeId, roundsElapsed: nextRound };
+          const fighters = {
+            [human.id]: snapshotFighter(battle.player),
+            [opp.id]: snapshotFighter(battle.enemy),
+          };
+          human.engagedPvp = { opponentId: opp.id, nodeId: human.nodeId, roundsElapsed: nextRound, fighters };
+          opp.engagedPvp = { opponentId: human.id, nodeId: opp.nodeId, roundsElapsed: nextRound, fighters };
         }
       }
       logEvent(
         state,
-        `⏳ ครบ ${battle.maxTurns} เทิร์น! พักศึกดวล PvP ระหว่าง ${human.name} (${battle.player.hp} HP) กับ ${battle.enemy.name} (${battle.enemy.hp} HP) — จะสู้ต่อในเทิร์นคู่ต่อสู้!`,
+        `⏳ ครบ ${battle.maxTurns} เทิร์น! พักศึกดวล PvP ระหว่าง ${human.name} (${battle.player.hp} HP) กับ ${battle.enemy.name} (${battle.enemy.hp} HP) — จำการ์ดบนมือไว้สู้ต่อในเทิร์นคู่ต่อสู้!`,
         'warn'
       );
-      showMapToast(`⏳ ครบ ${battle.maxTurns} เทิร์น PvP — สู้ต่อในเทิร์นถัดไป!`, 'warn', 2800);
+      showMapToast(`⏳ ครบ ${battle.maxTurns} เทิร์น PvP — จำการ์ดล่าสุดไว้สู้ต่อเทิร์นถัดไป!`, 'warn', 2800);
       setBattle(null);
       finishHumanTurn();
       return;
@@ -1599,6 +1609,8 @@ export function App() {
         monsterDeck: battle.enemyDeckIds && battle.enemyDeckIds.length > 0 ? [...battle.enemyDeckIds] : ['C01', 'C05', 'C07', 'C11'],
         maxCardsPerTurn: battle.enemyMaxCardsPerTurn,
         roundsElapsed: (human.engagedBattle?.roundsElapsed ?? 0) + 1,
+        playerSnapshot: snapshotFighter(battle.player),
+        enemySnapshot: snapshotFighter(battle.enemy),
       };
       if (battle.interveningOwnerId) {
         const owner = state.players.find((p) => p.id === battle.interveningOwnerId);
