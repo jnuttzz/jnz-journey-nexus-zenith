@@ -224,10 +224,15 @@ export function createBattle(opts: {
     // Sync current board HP in case player healed/took damage while waiting
     f1.hp = Math.max(1, Math.min(f1.maxHp, opts.player.hp));
     f2.hp = Math.max(1, Math.min(f2.maxHp, opts.enemyConfig.hp));
+    // Draw cards for the resuming active turn (same as startFighterTurn: +2 cards up to hand cap 6)
+    const prevHandCount = f1.hand.length;
+    drawCards(f1, 2);
+    const drawnCount = f1.hand.length - prevHandCount;
+    const drawNote = drawnCount > 0 ? ` และจั่วเพิ่ม +${drawnCount} ใบ` : '';
     battle.lastActionText = isHotseatPvp
-      ? `🔄 กลับมาสู้ต่อ! ${f1.name} VS ${f2.name} — เริ่มด้วยการ์ดล่าสุดบนมือ!`
-      : `🔄 กลับมาสู้ต่อกับ ${f2.name}! (คงการ์ดล่าสุด, Shield, Barrier และสถานะเดิมไว้)`;
-    battle.logs.push(`🔄 กลับมาต่อสู้ต่อจากที่ค้างไว้ — คงการ์ดล่าสุดบนมือของทั้งสองฝั่ง!`);
+      ? `🔄 กลับมาสู้ต่อ! ${f1.name} VS ${f2.name} — คงการ์ดเดิมบนมือ${drawNote}!`
+      : `🔄 กลับมาสู้ต่อกับ ${f2.name}! (คงการ์ดเดิม${drawNote}, Shield, Barrier และสถานะไว้)`;
+    battle.logs.push(`🔄 กลับมาต่อสู้ต่อจากที่ค้างไว้ — คงการ์ดล่าสุดบนมือ${drawNote}!`);
     return battle;
   }
 
