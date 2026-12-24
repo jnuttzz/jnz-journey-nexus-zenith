@@ -128,7 +128,7 @@ export function rollDemonKingQuest(isFullMode: boolean, bossMaxHpOverride?: numb
   // Shuffle & pick 4 random seals for THIS match!
   const shuffled = pool.slice().sort(() => Math.random() - 0.5);
   const picked: DemonSealDef[] = shuffled.slice(0, 4).map((s) => ({ ...s, revealed: false }));
-  const bossMaxHp = bossMaxHpOverride ?? (isFullMode ? 400 : 300);
+  const bossMaxHp = bossMaxHpOverride ?? (isFullMode ? 1200 : 900);
 
   return {
     seals: picked,

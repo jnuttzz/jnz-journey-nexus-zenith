@@ -622,12 +622,12 @@ export const BattleModal: React.FC<Props> = ({ battle, onlineLocalPlayerId, onUp
                       }}
                     >
                       {battle.enemyTier === 1
-                        ? 'Tier 1 · ง่าย'
+                        ? 'Tier 1'
                         : battle.enemyTier === 2
-                        ? 'Tier 2 · ปานกลาง'
+                        ? 'Tier 2'
                         : battle.enemyTier === 3
-                        ? 'Tier 3 · ท้าทาย'
-                        : 'Tier 4 · BOSS'}
+                        ? 'Tier 3'
+                        : 'Tier 4'}
                     </span>
                   )}
                 </div>

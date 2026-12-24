@@ -183,17 +183,47 @@ function continueAiMove(state: GameState, ai: PlayerState, hooks: AiTurnHooks): 
 
   const candidates = state.reachableNodes;
   let goalNodeId = 'aetherion';
-  if (countSpecialCards(ai) >= state.winTarget) {
+  const dk = state.demonKing;
+  const activeDiff = state.aiDifficulty ?? 'normal';
+  const diffMult = activeDiff === 'hard' ? 1.25 : activeDiff === 'easy' ? 0.8 : 1.0;
+
+  if (dk?.revealedTrueForm) {
+    // DEMON KING PHASE: Heal at nearest church if low HP, otherwise march straight to Obsidian Peak!
+    if (ai.hp < Math.round(ai.maxHp * 0.52) && ai.gold >= 50) {
+      const churches = Object.values(NODE_MAP).filter((n) => n.kind === 'church');
+      churches.sort((a, b) => bfsDistance(ai.nodeId, a.id) - bfsDistance(ai.nodeId, b.id));
+      goalNodeId = churches[0]?.id ?? 'obsidian';
+    } else {
+      goalNodeId = 'obsidian';
+    }
+  } else if (countSpecialCards(ai) >= state.winTarget) {
     goalNodeId = 'aetherion';
   } else if (state.activeServerEvent && (state.activeServerEvent.id === 'world_boss' || state.activeServerEvent.id === 'meteor_rush')) {
     goalNodeId = state.activeServerEvent.locationNode;
-  } else if (ai.archetype === 'COLLECTOR') {
-    const qCity = CITIES.find((c) => c.quest && !ai.completedQuests.includes(c.quest.id) && state.cardRemaining[c.quest.rewardCardId] > 0);
-    goalNodeId = qCity ? qCity.id : 'lunaris';
-  } else if (ai.archetype === 'TYCOON') {
-    goalNodeId = state.activeMiniEventCity || 'mirage';
   } else {
-    goalNodeId = Math.random() < 0.5 ? 'ironforge' : 'obsidian';
+    // Smart goal selection based on Royal Seals & Quests!
+    const unvisitedCities = CITIES.filter((c) => !ai.visitedCities.includes(c.id));
+    const qCity = CITIES.find((c) => c.quest && !ai.completedQuests.includes(c.quest.id) && state.cardRemaining[c.quest.rewardCardId] > 0);
+    const hasCitySeal = dk?.seals.some((s) => s.kind === 'cities' && ai.visitedCities.length < s.target);
+    const hasGoldSeal = dk?.seals.some((s) => s.kind === 'gold' && ai.gold < s.target);
+
+    if (ai.hp < Math.round(ai.maxHp * 0.45) && ai.gold >= 50) {
+      const churches = Object.values(NODE_MAP).filter((n) => n.kind === 'church');
+      churches.sort((a, b) => bfsDistance(ai.nodeId, a.id) - bfsDistance(ai.nodeId, b.id));
+      goalNodeId = churches[0]?.id ?? 'port_dawn';
+    } else if (hasCitySeal && unvisitedCities.length > 0) {
+      unvisitedCities.sort((a, b) => bfsDistance(ai.nodeId, a.id) - bfsDistance(ai.nodeId, b.id));
+      goalNodeId = unvisitedCities[0].id;
+    } else if (hasGoldSeal && ai.archetype === 'TYCOON') {
+      goalNodeId = state.activeMiniEventCity || 'mirage';
+    } else if (qCity) {
+      goalNodeId = qCity.id;
+    } else if (unvisitedCities.length > 0) {
+      unvisitedCities.sort((a, b) => bfsDistance(ai.nodeId, a.id) - bfsDistance(ai.nodeId, b.id));
+      goalNodeId = unvisitedCities[0].id;
+    } else {
+      goalNodeId = state.activeMiniEventCity || 'aetherion';
+    }
   }
 
   let bestNode = candidates[0] ?? ai.nodeId;
@@ -201,12 +231,17 @@ function continueAiMove(state: GameState, ai: PlayerState, hooks: AiTurnHooks): 
   for (const cid of candidates) {
     const node = NODE_MAP[cid];
     if (!node) continue;
-    let score = -bfsDistance(cid, goalNodeId) * 15;
-    if (cid === goalNodeId) score += 60;
-    if (node.kind === 'city' && ai.gold >= 180) score += 20;
-    if (node.kind === 'treasure') score += 15;
-    if (node.kind === 'monster' && ai.hp >= 60) score += ai.archetype === 'HUNTER' ? 25 : 10;
-    score += Math.random() * 8;
+    let score = -bfsDistance(cid, goalNodeId) * (18 * diffMult);
+    if (cid === goalNodeId) score += dk?.revealedTrueForm && cid === 'obsidian' ? 220 : 85;
+    if (node.kind === 'city' && !ai.visitedCities.includes(node.id)) score += 55;
+    if (node.kind === 'city' && ai.gold >= 180) score += 22;
+    if (node.kind === 'church' && (ai.hp < ai.maxHp * 0.6 || (ai.gold >= 150 && (ai.churchHpUpgrades ?? 0) < 5))) score += 28;
+    if (node.kind === 'treasure') score += 24;
+    if (node.kind === 'mystery') score += 28; // Earns Fame & Seal clues!
+    if (node.kind === 'monster' && ai.hp >= 60) score += ai.archetype === 'HUNTER' ? 30 : 14;
+    // Slight penalty for sitting on same spot or bouncing on random road
+    if (cid === ai.nodeId) score -= 35;
+    score += Math.random() * (activeDiff === 'hard' ? 4 : activeDiff === 'easy' ? 18 : 9);
     if (score > bestScore) {
       bestScore = score;
       bestNode = cid;
@@ -270,35 +305,84 @@ function finishAiArrival(state: GameState, ai: PlayerState, bestNode: string, ho
     return;
   }
   if (node.kind === 'city') {
-    if (ai.hp < 65 && ai.gold >= 50) {
+    if (ai.hp < ai.maxHp * 0.65 && ai.gold >= 50) {
       ai.gold -= 50;
       ai.hp = ai.maxHp;
     }
+    const hadQuestCompleted = ai.completedQuests.length;
     acceptQuest(state, ai, node.id);
     if (isQuestReady(state, ai, node)) claimQuest(state, ai, node.id);
+    if (ai.completedQuests.length > hadQuestCompleted) {
+      awardFame(state, ai, 80, `สำเร็จเควสเมือง ${node.name}`);
+    }
+
+    // DEMON KING ASSAULT: If true form revealed & AI arrives at Obsidian Peak, attack Malakor!
+    if (node.id === 'obsidian' && state.demonKing?.revealedTrueForm && state.demonKing.bossHp > 0 && ai.hp >= 40) {
+      const dk = state.demonKing;
+      const diffScale = state.aiDifficulty === 'hard' ? 1.25 : state.aiDifficulty === 'easy' ? 0.78 : 1.0;
+      const dmg = Math.round((38 + ai.battleDeck.length * 1.4 + Math.random() * 28) * diffScale);
+      const taken = Math.round((24 + Math.random() * 22) / (state.aiDifficulty === 'hard' ? 1.1 : 1.0));
+      dk.bossHp = Math.max(0, dk.bossHp - dmg);
+      dk.damageMap[ai.id] = (dk.damageMap[ai.id] || 0) + dmg;
+      ai.hp = Math.max(0, ai.hp - taken);
+      awardFame(state, ai, Math.min(45, Math.round(dmg * 0.45)), 'เข้าโจมตีราชาปีศาจ Malakor');
+      logEvent(
+        state,
+        `🌋 ${ai.name} บุกวิหารจอมมาร (Obsidian Peak) โจมตี 👹 ราชาปีศาจ Malakor ทำดาเมจ ${dmg}! (HP บอสเหลือ ${dk.bossHp}/${dk.bossMaxHp})`,
+        'event'
+      );
+      if (dk.bossHp <= 0) {
+        state.winner = ai;
+        logEvent(state, `🏆 [VICTORY] ${ai.name} เป็นผู้สังหารราชาปีศาจ Malakor และคว้าชัยชนะแห่งเกาะ Zenith!`, 'gold');
+        actionSummary = `🏆 ${ai.name} สังหารราชาปีศาจ Malakor!`;
+      } else if (ai.hp <= 0) {
+        const cd = sendPlayerToChurch(state, ai, 'พ่ายแพ้ต่อราชาปีศาจ Malakor');
+        actionSummary = `🏳️ ${ai.name} ทำดาเมจ ${dmg} ใส่ Malakor ก่อนพ่ายแพ้ (${cd}T)`;
+      } else {
+        actionSummary = `🌋 ${ai.name} โจมตีราชาปีศาจ ${dmg} DMG! (เหลือ ${dk.bossHp}/${dk.bossMaxHp})`;
+      }
+      if (actionSummary) hooks.onAiActionSummary?.(ai, actionSummary);
+      const endPause = Math.max(240, (hooks.getStepDelayMs?.() ?? 320) * 1.4);
+      window.setTimeout(() => hooks.onAiDone?.(), endPause);
+      return;
+    }
 
     const shop = state.shops[node.id] || [];
-    const order: Record<string, number> = { epic: 3, rare: 2, common: 1 };
+    const order: Record<string, number> = { epic: 4, rare: 2, common: 1 };
+    const wantKeys = Boolean(state.demonKing?.seals.some((s) => s.kind === 'value_key'));
     let bestSlot = -1;
     let bestVal = 0;
     shop.forEach((s, idx) => {
       if (s.sold) return;
       const c = getCard(s.cardId);
       const price = getBuyPrice(state, ai, node.id, c);
-      if (ai.gold >= price && (order[c.rarity] ?? 0) >= bestVal) {
-        bestVal = order[c.rarity] ?? 0;
+      let val = order[c.rarity] ?? 0;
+      if (c.kind === 'value' && wantKeys) val += 3;
+      if (ai.gold >= price && val >= bestVal) {
+        bestVal = val;
         bestSlot = idx;
       }
     });
-    if (bestSlot !== -1 && ai.gold >= 180) {
+    if (bestSlot !== -1 && ai.gold >= 160) {
       buyShopSlot(state, ai, node.id, bestSlot);
       actionSummary = `🛒 ${ai.name} แวะซื้อการ์ดที่ ${node.name}`;
     } else {
+      awardFame(state, ai, 8, `สำรวจเมือง ${node.name}`);
       actionSummary = `🏙️ ${ai.name} แวะพักที่ ${node.name}`;
     }
   } else if (node.kind === 'church') {
     ai.lastChurchId = node.id;
-    if (ai.hp < ai.maxHp && ai.gold >= 50) {
+    const hpUpUsed = ai.churchHpUpgrades ?? 0;
+    const hpUpCost = 150 * Math.pow(2, hpUpUsed);
+    if (hpUpUsed < 5 && ai.gold >= hpUpCost + 50) {
+      ai.gold -= hpUpCost;
+      ai.churchHpUpgrades = hpUpUsed + 1;
+      ai.maxHp += 10;
+      ai.hp = Math.min(ai.maxHp, ai.hp + 10);
+      awardFame(state, ai, 15, `อัปเกรด HP ถาวรที่ ${node.name}`);
+      logEvent(state, `⛪ ${ai.name} บันทึกจุดเกิดและอัปเกรด +10 Max HP ถาวรที่ ${node.name}! (${ai.maxHp} Max HP)`, 'gold');
+      actionSummary = `⛪ ${ai.name} อัปเกรด Max HP ที่ ${node.name}`;
+    } else if (ai.hp < ai.maxHp && ai.gold >= 50) {
       ai.gold -= 50;
       ai.hp = ai.maxHp;
       logEvent(state, `⛪ ${ai.name} บันทึกจุดเกิดและสวดภาวนาฟื้นฟู HP เต็มที่ ${node.name}`, 'info');
@@ -353,20 +437,24 @@ function finishAiArrival(state: GameState, ai: PlayerState, bestNode: string, ho
     logEvent(state, `💰 ${ai.name} เปิดหีบสมบัติได้ +${gold} G`, 'info');
     actionSummary = `💰 ${ai.name} เปิดหีบสมบัติได้ +${gold} G!`;
   } else if (node.kind === 'mystery') {
+    const fGain = 22 + Math.floor(Math.random() * 18);
     ai.gold += 70;
     ai.hp = Math.min(ai.maxHp, ai.hp + 15);
-    logEvent(state, `❓ ${ai.name} สำรวจจุดปริศนาได้ +70 G และฟื้น HP`, 'info');
-    actionSummary = `❓ ${ai.name} สำรวจจุดปริศนา (+70 G)`;
+    awardFame(state, ai, fGain, `สำรวจเหตุการณ์ปริศนาที่ ${node.name}`);
+    logEvent(state, `❓ ${ai.name} สำรวจจุดปริศนาได้ +70 G, +${fGain} Fame และฟื้น HP`, 'info');
+    actionSummary = `❓ ${ai.name} สำรวจจุดปริศนา (+70 G · +${fGain} Fame)`;
   } else if (node.kind === 'monster') {
     if (Math.random() < 0.68 + ai.hp / 220) {
       ai.stats.monstersKilled += 1;
       ai.stats.battlesWon += 1;
       ai.hp = Math.max(25, ai.hp - (12 + Math.floor(Math.random() * 14)));
       ai.gold += 110;
+      const mFame = 3 + Math.floor(Math.random() * 6);
+      awardFame(state, ai, mFame, 'ปราบมอนสเตอร์ป่า');
       if (state.activeServerEvent?.id === 'eclipse') {
         state.activeServerEvent.huntPoints[ai.id] = (state.activeServerEvent.huntPoints[ai.id] || 0) + 1;
       }
-      logEvent(state, `⚔️ ${ai.name} ปราบมอนสเตอร์ป่าสำเร็จ! ได้ +110 G`, 'info');
+      logEvent(state, `⚔️ ${ai.name} ปราบมอนสเตอร์ป่าสำเร็จ! ได้ +110 G · +${mFame} Fame`, 'info');
       actionSummary = `⚔️ ${ai.name} ปราบมอนสเตอร์สำเร็จ! (+110 G)`;
     } else {
       ai.gold = Math.round(ai.gold * 0.85);

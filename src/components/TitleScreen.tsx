@@ -347,7 +347,7 @@ export const TitleScreen: React.FC<Props> = ({ onStartNew, onContinue, onStartOn
       aiDifficulty,
       gameMode: mode,
       starterHp,
-      bossMaxHp: mode === 'nightmare' ? 500 : mode === 'full' ? 400 : 300,
+      bossMaxHp: mode === 'nightmare' ? 1500 : mode === 'full' ? 1200 : 900,
       lobbyRivals: lobbyRivalHeroIds.map((heroId, idx) => ({
         heroId,
         isHuman: Boolean(lobbyRivalHumans[idx]),
@@ -823,7 +823,7 @@ export const TitleScreen: React.FC<Props> = ({ onStartNew, onContinue, onStartOn
             }
             const gMode: GameMode = onlineRoom.gameMode;
             const sHp: 100 | 150 | 200 = gMode === 'nightmare' ? 200 : gMode === 'full' ? 150 : 100;
-            const bMaxHp = gMode === 'nightmare' ? 500 : gMode === 'full' ? 400 : 300;
+            const bMaxHp = gMode === 'nightmare' ? 1500 : gMode === 'full' ? 1200 : 900;
             const initState = createInitialState({
               userId: user.userId,
               playerName: hostSlot.name,
@@ -1182,13 +1182,13 @@ export const TitleScreen: React.FC<Props> = ({ onStartNew, onContinue, onStartOn
                     <div style={{ fontSize: 12, color: '#94a3b8', fontWeight: 700, marginBottom: 6 }}>⚔️ โหมดเกม (Game Mode)</div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                       <button type="button" className={`btn btn-sm ${mode === 'quick' ? 'btn-roll' : 'btn-ghost'}`} onClick={() => setMode('quick')}>
-                        ⚡ Standard (❤️ 100→200 HP · 👹 บอส 300 HP)
+                        ⚡ Standard (❤️ 100→200 HP · 👹 บอส 900 HP)
                       </button>
                       <button type="button" className={`btn btn-sm ${mode === 'full' ? 'btn-roll' : 'btn-ghost'}`} onClick={() => setMode('full')}>
-                        👑 Epic Boss (❤️ 150→250 HP · 👹 บอส 400 HP)
+                        👑 Epic Boss (❤️ 150→250 HP · 👹 บอส 1200 HP)
                       </button>
                       <button type="button" className={`btn btn-sm ${mode === 'nightmare' ? 'btn-danger' : 'btn-ghost'}`} onClick={() => setMode('nightmare')}>
-                        🔥 Zenith Nightmare (❤️ 200→300 HP · 👹 บอส 500 HP)
+                        🔥 Zenith Nightmare (❤️ 200→300 HP · 👹 บอส 1500 HP)
                       </button>
                     </div>
                   </div>
@@ -1408,10 +1408,10 @@ export const TitleScreen: React.FC<Props> = ({ onStartNew, onContinue, onStartOn
                   ⚔️ โหมด:{' '}
                   <strong style={{ color: '#fde047' }}>
                     {onlineRoom.gameMode === 'nightmare'
-                      ? '🔥 Zenith Nightmare (200→300 HP · บอส 500 HP)'
+                      ? '🔥 Zenith Nightmare (200→300 HP · บอส 1500 HP)'
                       : onlineRoom.gameMode === 'full'
-                      ? '👑 Epic Boss (150→250 HP · บอส 400 HP)'
-                      : '⚡ Standard (100→200 HP · บอส 300 HP)'}
+                      ? '👑 Epic Boss (150→250 HP · บอส 1200 HP)'
+                      : '⚡ Standard (100→200 HP · บอส 900 HP)'}
                   </strong>
                   {onlineRoom.fillWithAi ? ' · 🤖 เติม AI ให้ครบ 4 คน' : ''}
                 </div>
@@ -1664,13 +1664,13 @@ export const TitleScreen: React.FC<Props> = ({ onStartNew, onContinue, onStartOn
                 </div>
                 <div className="mode-toggle" style={{ flexDirection: 'column', gap: 6 }}>
                   <button className={`btn btn-sm ${mode === 'quick' ? 'btn-roll' : 'btn-ghost'}`} onClick={() => { sfx.playClick(); setMode('quick'); }}>
-                    ⚡ Standard (❤️ 100→200 HP · 👹 บอส 300 HP)
+                    ⚡ Standard (❤️ 100→200 HP · 👹 บอส 900 HP)
                   </button>
                   <button className={`btn btn-sm ${mode === 'full' ? 'btn-roll' : 'btn-ghost'}`} onClick={() => { sfx.playClick(); setMode('full'); }}>
-                    👑 Epic Boss (❤️ 150→250 HP · 👹 บอส 400 HP)
+                    👑 Epic Boss (❤️ 150→250 HP · 👹 บอส 1200 HP)
                   </button>
                   <button className={`btn btn-sm ${mode === 'nightmare' ? 'btn-danger' : 'btn-ghost'}`} onClick={() => { sfx.playClick(); setMode('nightmare'); }}>
-                    🔥 Zenith Nightmare (❤️ 200→300 HP · 👹 บอส 500 HP)
+                    🔥 Zenith Nightmare (❤️ 200→300 HP · 👹 บอส 1500 HP)
                   </button>
                 </div>
               </div>
